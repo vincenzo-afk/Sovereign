@@ -1,0 +1,34 @@
+# Platform-wide default resource quota baseline.
+# See ../../docs/03-the-world.md §"Resource governance" and
+# ../../docs/07-capability-marketplace.md §"Resource governance".
+# World profiles (specs/policies/world-profiles/*.yaml) may set tighter
+# limits; they may never exceed these platform maximums.
+
+platform_maximums:
+  cpu_cores: 8
+  ram_gb: 32
+  disk_gb: 100
+  max_processes: 256
+  max_file_descriptors: 4096
+  max_network_bandwidth_mbps: 200
+  max_network_connections: 200
+  max_gpu_hours_per_world: 8
+  max_execution_time_seconds: 43200   # 12 hours hard cap
+
+quota_enforcement:
+  cpu: cgroups
+  ram: cgroups
+  disk: filesystem_quota
+  processes: rlimits
+  file_descriptors: rlimits
+  network_bandwidth: traffic_shaping
+  network_connections: network_gateway
+  gpu: nvidia_mig_or_equivalent
+  execution_time: world_scheduler
+
+overage_behavior:
+  cpu_ram_disk: throttle_then_deny
+  processes_fds: deny_new_allocation
+  network: throttle
+  gpu: queue
+  execution_time: graceful_termination_with_export_opportunity
