@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sovereign.spec/schemas/audit-event.schema.json",
+  "title": "AuditEvent",
+  "description": "The fourteen-field structured audit record emitted for every significant action. See docs/09-observability-and-audit.md. Events are append-only and hash-chained via prior_event_hash/event_hash.",
+  "type": "object",
+  "required": ["event_id", "timestamp", "world_id", "agent_id", "session_id", "event_type", "capability", "policy_result", "risk_level", "prior_event_hash", "event_hash"],
+  "properties": {
+    "event_id": { "type": "string" },
+    "timestamp": { "type": "string", "format": "date-time", "description": "UTC, nanosecond precision, NTP-synchronized." },
+    "world_id": { "type": "string" },
+    "agent_id": { "type": "string" },
+    "session_id": { "type": "string" },
+    "request_id": { "type": ["string", "null"] },
+    "event_type": {
+      "enum": ["mission_declaration", "environment_provisioning", "package_installation", "browser_activity", "file_operation", "dependency_download", "command_execution", "network_request", "process_creation", "resource_usage", "policy_decision", "warning", "session_termination"]
+    },
+    "capability": { "type": "string" },
+    "policy_result": { "enum": ["PERMITTED", "RESTRICTED", "PROHIBITED", "REQUIRES_REVIEW"] },
+    "governor_result": { "enum": ["ALIGNED", "SUSPICIOUS", "DEVIANT", "UNKNOWN", null] },
+    "risk_level": { "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+    "resources_consumed": {
+      "type": "object",
+      "properties": {
+        "cpu_time": { "type": "number" },
+        "memory_mb": { "type": "number" },
+        "disk_io_mb": { "type": "number" },
+        "network_mb": { "type": "number" },
+        "gpu_seconds": { "type": "number" }
+      }
+    },
+    "behavioral_signals": { "type": "array", "items": { "type": "string" } },
+    "contextual_information": { "type": "object", "description": "Event-type-specific detail, e.g. path/hash/size for file_operation." },
+    "prior_event_hash": { "type": "string" },
+    "event_hash": { "type": "string" }
+  },
+  "additionalProperties": false
+}
