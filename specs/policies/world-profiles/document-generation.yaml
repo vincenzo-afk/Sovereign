@@ -1,0 +1,54 @@
+# World Profile: Document Generation
+# See ../../../docs/03-the-world.md §"World profiles"
+profile_id: document-generation
+name: Document Generation World
+version: 1.0.0
+
+included_tools:
+  - python3.11+
+  - pip
+
+included_runtimes:
+  - python
+
+python_packages:
+  - python-docx
+  - openpyxl
+  - reportlab
+  - weasyprint
+  - python-pptx
+  - pillow
+  - matplotlib
+  - seaborn
+
+capabilities:
+  package_installation: enabled
+  network: restricted   # limited internet for templates only
+
+excluded_capabilities:
+  - browser_automation
+  - database
+
+default_quotas:
+  cpu_cores: 2
+  ram_gb: 2
+  disk_gb: 5
+  max_processes: 32
+  max_file_descriptors: 512
+  max_network_bandwidth_mbps: 10
+  max_network_connections: 20
+  max_gpu_hours: null
+  max_execution_time_seconds: 3600   # 1 hour
+  max_concurrent_capabilities: {}
+
+network_policy:
+  egress_domain_allowlist:
+    - fonts.googleapis.com
+    - fonts.gstatic.com
+  allowed_protocols: [https]
+  blocked_ip_ranges:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.1/32
+    - 169.254.169.254/32
