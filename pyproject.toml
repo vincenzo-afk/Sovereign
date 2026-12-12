@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sovereign"
+version = "0.1.0"
+description = "SOVEREIGN: an AI-native governed operating environment for autonomous agents (reference implementation, Phases 0-7)"
+requires-python = ">=3.10"
+dependencies = ["jsonschema>=4.18", "PyYAML>=6", "websockets>=12"]
+
+[project.optional-dependencies]
+llm = ["groq>=1.0"]
+dev = ["pytest>=8"]
+
+[project.scripts]
+sovereign = "sovereign.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["sovereign*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
