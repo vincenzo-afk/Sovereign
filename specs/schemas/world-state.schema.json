@@ -1,0 +1,81 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sovereign.spec/schemas/world-state.schema.json",
+  "title": "WorldState",
+  "description": "The Governor's structured internal representation of the World, across eight dimensions. See docs/03-the-world.md and docs/04-the-governor.md.",
+  "type": "object",
+  "required": ["world_id", "mission_id", "profile_id", "status", "created_at", "updated_at"],
+  "properties": {
+    "world_id": { "type": "string" },
+    "mission_id": { "type": "string" },
+    "profile_id": { "type": "string" },
+    "status": { "enum": ["provisioning", "active", "completing", "exporting", "destroying", "destroyed"] },
+    "installed_services": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "version"],
+        "properties": {
+          "name": { "type": "string" },
+          "version": { "type": "string" },
+          "port": { "type": ["integer", "null"] },
+          "config_ref": { "type": "string" }
+        }
+      }
+    },
+    "running_processes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["pid", "command", "started_at"],
+        "properties": {
+          "pid": { "type": "integer" },
+          "parent_pid": { "type": ["integer", "null"] },
+          "command": { "type": "string" },
+          "started_at": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "file_changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "change_type", "timestamp"],
+        "properties": {
+          "path": { "type": "string" },
+          "change_type": { "enum": ["create", "modify", "delete", "rename"] },
+          "timestamp": { "type": "string", "format": "date-time" }
+        }
+      }
+    },
+    "active_capabilities": {
+      "type": "array",
+      "items": { "$ref": "capability-token.schema.json" }
+    },
+    "mission_context": {
+      "type": "object",
+      "properties": {
+        "declaration": { "$ref": "mission-declaration.schema.json" },
+        "completed_objectives": { "type": "array", "items": { "type": "string" } },
+        "unfinished_objectives": { "type": "array", "items": { "type": "string" } },
+        "known_issues": { "type": "array", "items": { "type": "string" } },
+        "recommended_next_actions": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "recent_operations": {
+      "type": "array",
+      "items": { "$ref": "operation-log-entry.schema.json" }
+    },
+    "environment_metadata": {
+      "type": "object",
+      "properties": {
+        "kernel_version": { "type": "string" },
+        "container_runtime_version": { "type": "string" },
+        "quotas": { "type": "object" }
+      }
+    },
+    "created_at": { "type": "string", "format": "date-time" },
+    "updated_at": { "type": "string", "format": "date-time" }
+  },
+  "additionalProperties": false
+}
