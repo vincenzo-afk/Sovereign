@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sovereign.spec/schemas/world-profile.schema.json",
+  "title": "WorldProfile",
+  "description": "A versioned, declarative World provisioning profile. See docs/03-the-world.md and specs/policies/world-profiles/.",
+  "type": "object",
+  "required": ["profile_id", "name", "version", "included_tools", "included_runtimes", "default_quotas", "network_policy"],
+  "properties": {
+    "profile_id": { "type": "string" },
+    "name": { "type": "string" },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+    "included_tools": { "type": "array", "items": { "type": "string" } },
+    "included_runtimes": { "type": "array", "items": { "type": "string" } },
+    "excluded_capabilities": { "type": "array", "items": { "type": "string" } },
+    "default_quotas": {
+      "type": "object",
+      "required": ["cpu_cores", "ram_gb", "disk_gb", "max_processes"],
+      "properties": {
+        "cpu_cores": { "type": "number" },
+        "ram_gb": { "type": "number" },
+        "disk_gb": { "type": "number" },
+        "max_processes": { "type": "integer" },
+        "max_file_descriptors": { "type": "integer" },
+        "max_network_bandwidth_mbps": { "type": "integer" },
+        "max_network_connections": { "type": "integer" },
+        "max_gpu_hours": { "type": ["number", "null"] },
+        "max_execution_time_seconds": { "type": "integer" },
+        "max_concurrent_capabilities": {
+          "type": "object",
+          "additionalProperties": { "type": "integer" }
+        }
+      }
+    },
+    "network_policy": {
+      "type": "object",
+      "required": ["egress_domain_allowlist", "allowed_protocols", "blocked_ip_ranges"],
+      "properties": {
+        "egress_domain_allowlist": { "type": "array", "items": { "type": "string" } },
+        "allowed_protocols": { "type": "array", "items": { "enum": ["https", "http"] } },
+        "blocked_ip_ranges": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Hard, non-configurable minimum: 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.1, 169.254.169.254"
+        }
+      }
+    }
+  },
+  "additionalProperties": false
+}
