@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sovereign.spec/schemas/capability-token.schema.json",
+  "title": "CapabilityToken",
+  "description": "Scoped, time-limited, independently revocable grant for a single provisioned capability. See docs/07-capability-marketplace.md. credential_ref is ALWAYS an opaque pointer into the Secret Manager -- never a raw credential value.",
+  "type": "object",
+  "required": ["capability_id", "world_id", "session_id", "capability_type", "state", "scope", "created_at", "expires_at"],
+  "properties": {
+    "capability_id": { "type": "string" },
+    "world_id": { "type": "string" },
+    "session_id": { "type": "string" },
+    "capability_type": { "type": "string", "examples": ["database", "browser", "network", "preview_url", "email", "gpu", "cache"] },
+    "state": { "enum": ["requested", "evaluating", "approved", "provisioning", "active", "suspended", "revoked", "destroyed"] },
+    "scope": { "type": "string" },
+    "permissions": { "type": "array", "items": { "enum": ["read", "write", "execute", "admin"] } },
+    "credential_ref": { "type": ["string", "null"], "description": "Opaque pointer into the Secret Manager. NEVER a raw credential value." },
+    "resource_consumption": {
+      "type": "object",
+      "properties": {
+        "cpu_seconds": { "type": "number" },
+        "bytes_transferred": { "type": "number" },
+        "storage_mb": { "type": "number" }
+      }
+    },
+    "created_at": { "type": "string", "format": "date-time" },
+    "expires_at": { "type": "string", "format": "date-time" },
+    "audit_reference": { "type": "string" }
+  },
+  "additionalProperties": false
+}
