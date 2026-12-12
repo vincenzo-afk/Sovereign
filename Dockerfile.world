@@ -1,0 +1,14 @@
+# Base image for every World container (DockerBackend, SOVEREIGN_WORLD_IMAGE=sovereign-world:latest).
+# Build: docker build -f Dockerfile.world -t sovereign-world:latest .
+# Contains the runtimes the four canonical profiles need. No shells are reachable through MCP:
+# world.process.run only accepts allowlisted program names and never invokes a shell.
+FROM node:20-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-pip python3-venv git ca-certificates coreutils \
+ && ln -sf /usr/bin/python3 /usr/bin/python \
+ && npm install -g typescript eslint prettier pnpm \
+ && rm -rf /var/lib/apt/lists/* /root/.npm \
+ && find / -xdev -perm /6000 -type f -exec chmod a-s {} + 2>/dev/null || true
+ENV PYTHONPATH=/workspace/.sovereign/pydeps NODE_PATH=/workspace/node_modules PIP_BREAK_SYSTEM_PACKAGES=1 HOME=/tmp
+WORKDIR /workspace
+USER 1000:1000
+CMD ["sleep", "infinity"]
