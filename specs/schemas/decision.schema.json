@@ -1,0 +1,31 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sovereign.spec/schemas/decision.schema.json",
+  "title": "Decision",
+  "description": "Structured output of every Policy Engine and Governor evaluation. See docs/04-the-governor.md §Decision protocol. INVARIANT: if policy_result == PROHIBITED, decision MUST be DENY and governor_result MUST be null (the Governor is never consulted).",
+  "type": "object",
+  "required": ["request_id", "mission_id", "capability", "risk_level", "policy_result", "decision", "audit_reference"],
+  "properties": {
+    "request_id": { "type": "string" },
+    "mission_id": { "type": "string" },
+    "capability": { "type": "string" },
+    "risk_level": { "enum": ["LOW", "MEDIUM", "HIGH", "CRITICAL"] },
+    "policy_result": { "enum": ["PERMITTED", "RESTRICTED", "PROHIBITED", "REQUIRES_REVIEW"] },
+    "governor_result": { "enum": ["ALIGNED", "SUSPICIOUS", "DEVIANT", "UNKNOWN", null] },
+    "decision": { "enum": ["ALLOW", "DENY", "WARN_AND_ALLOW", "REQUIRE_CONFIRMATION", "SANDBOX_EXECUTION", "DEFER_TO_POLICY"] },
+    "reason": { "type": ["string", "null"] },
+    "required_resources": {
+      "type": "object",
+      "properties": {
+        "cpu": { "type": ["string", "null"] },
+        "memory_mb": { "type": ["integer", "null"] },
+        "disk_mb": { "type": ["integer", "null"] },
+        "bandwidth_mbps": { "type": ["integer", "null"] },
+        "time_limit_seconds": { "type": ["integer", "null"] }
+      }
+    },
+    "expiry": { "type": ["string", "null"], "format": "date-time" },
+    "audit_reference": { "type": "string" }
+  },
+  "additionalProperties": false
+}
