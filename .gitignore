@@ -1,0 +1,9 @@
+sovereign-data/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+keys/
+*.key
+*.token
+*.sovx
+.env
