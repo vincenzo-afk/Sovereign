@@ -1,0 +1,62 @@
+# World Profile: React Development
+# See ../../../docs/03-the-world.md §"World profiles"
+profile_id: react-development
+name: React Development World
+version: 1.0.0
+
+included_tools:
+  - node.js
+  - npm
+  - yarn
+  - pnpm
+  - git
+  - typescript
+  - eslint
+  - prettier
+
+included_runtimes:
+  - node
+  - chromium+playwright
+
+capabilities:
+  dev_server: enabled
+  public_preview_url: enabled
+  database:
+    postgresql: optional
+    sqlite: optional
+  cache:
+    redis: optional
+  browser_automation: enabled
+  package_installation: enabled
+
+excluded_capabilities: []
+
+default_quotas:
+  cpu_cores: 2
+  ram_gb: 4
+  disk_gb: 10
+  max_processes: 128
+  max_file_descriptors: 1024
+  max_network_bandwidth_mbps: 50
+  max_network_connections: 100
+  max_gpu_hours: null
+  max_execution_time_seconds: 14400   # 4 hours
+  max_concurrent_capabilities:
+    browser: 3
+    database: 1
+    preview_url: 2
+
+network_policy:
+  egress_domain_allowlist:
+    - registry.npmjs.org
+    - registry.yarnpkg.com
+    - github.com
+    - raw.githubusercontent.com
+    - "*.githubusercontent.com"
+  allowed_protocols: [https, http]
+  blocked_ip_ranges:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.1/32
+    - 169.254.169.254/32
