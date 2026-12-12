@@ -1,0 +1,25 @@
+# Platform-wide Process Policy (deterministic, non-AI enforced)
+# See ../../docs/05-security-architecture.md §"Process policy"
+
+process_creation:
+  rate_limited: true
+  max_concurrent: per_world_profile_quota   # see specs/policies/world-profiles/*.yaml
+
+denied_operations:
+  - setuid_execution
+  - setgid_execution
+  - ptrace
+  - signal_outside_own_pid_namespace
+
+seccomp_filter:
+  policy: deny_by_default
+  blocked_syscall_classes:
+    - namespace_manipulation
+    - kernel_module_loading
+    - raw_socket_creation
+    - privilege_escalation_syscalls
+  # Enforced independent of Governor decision -- see docs/05-security-architecture.md
+  # §"The critical architectural rule", worked example 3.
+
+resource_limits:
+  enforced_via: rlimits + cgroups
