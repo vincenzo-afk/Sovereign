@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://sovereign.spec/schemas/mcp-envelope.schema.json",
+  "title": "MCPEnvelope",
+  "description": "The request/response envelope used by every MCP capability call. See docs/06-mcp-api-spec.md.",
+  "definitions": {
+    "request": {
+      "type": "object",
+      "required": ["protocol_version", "session_id", "world_id", "request_id", "capability", "params"],
+      "properties": {
+        "protocol_version": { "type": "string" },
+        "session_id": { "type": "string" },
+        "world_id": { "type": "string" },
+        "request_id": { "type": "string" },
+        "capability": { "type": "string", "examples": ["packages.request", "files.write", "process.run", "workspace.export"] },
+        "params": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "response": {
+      "type": "object",
+      "required": ["request_id", "status", "audit_reference"],
+      "properties": {
+        "request_id": { "type": "string" },
+        "status": { "enum": ["ok", "denied", "error"] },
+        "result": { "type": ["object", "null"] },
+        "decision": {
+          "oneOf": [
+            { "$ref": "decision.schema.json" },
+            { "type": "null" }
+          ]
+        },
+        "audit_reference": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}
