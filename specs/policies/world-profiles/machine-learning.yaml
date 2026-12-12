@@ -1,0 +1,60 @@
+# World Profile: Machine Learning
+# See ../../../docs/03-the-world.md §"World profiles"
+profile_id: machine-learning
+name: Machine Learning World
+version: 1.0.0
+
+included_tools:
+  - python3.11+
+  - pip
+  - cuda_toolkit  # when GPU available
+
+included_runtimes:
+  - python
+
+python_packages:
+  - torch
+  - tensorflow
+  - jax
+  - numpy
+  - pandas
+  - scikit-learn
+  - transformers
+  - wandb
+  - mlflow
+
+capabilities:
+  gpu: approval_required
+  dataset_download: enabled
+  model_checkpoint_storage: enabled
+  package_installation: enabled
+
+excluded_capabilities:
+  - general_internet   # use cached/pre-approved model-weight sources only
+
+default_quotas:
+  cpu_cores: 4
+  ram_gb: 16
+  disk_gb: 50
+  max_processes: 64
+  max_file_descriptors: 2048
+  max_network_bandwidth_mbps: 100
+  max_network_connections: 30
+  max_gpu_hours: 4
+  max_execution_time_seconds: 28800   # 8 hours
+  max_concurrent_capabilities:
+    gpu: 1
+
+network_policy:
+  egress_domain_allowlist:
+    - huggingface.co
+    - pypi.org
+    - files.pythonhosted.org
+    - download.pytorch.org
+  allowed_protocols: [https]
+  blocked_ip_ranges:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.1/32
+    - 169.254.169.254/32
