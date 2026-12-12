@@ -1,0 +1,29 @@
+# Platform-wide Filesystem Policy (deterministic, non-AI enforced)
+# See ../../docs/05-security-architecture.md §"Filesystem policy"
+
+agent_accessible_paths:
+  - path: /workspace
+    access: read_write
+  - path: /tmp
+    access: read_write
+    scope: per_world
+    auto_cleanup: true
+
+always_unreachable_paths:
+  # Not merely denied by rule -- physically unreachable at the namespace level.
+  - /etc
+  - /proc
+  - /sys
+  - /root
+  - /home/host
+  - "* (any path outside the World's own mount namespace)"
+
+monitoring:
+  watch_for:
+    - mass_deletion
+    - writes_to_unexpected_locations
+    - executable_creation_followed_by_immediate_execution
+    - modification_of_files_outside_prior_session_writes
+
+upload_download_scanning:
+  scan_before_making_executable: true
