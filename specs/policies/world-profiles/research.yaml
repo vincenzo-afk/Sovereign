@@ -1,0 +1,50 @@
+# World Profile: Research
+# See ../../../docs/03-the-world.md §"World profiles"
+profile_id: research
+name: Research World
+version: 1.0.0
+
+included_tools:
+  - python (requests, beautifulsoup4)
+
+included_runtimes:
+  - python
+  - chromium+playwright
+
+python_packages:
+  - pandas
+  - polars
+  - scipy
+  - matplotlib
+
+capabilities:
+  browser_automation: enabled
+  network: controlled   # scraping allowed against approved domains only
+  package_installation: pre_approved_list_only
+
+excluded_capabilities:
+  - database
+  - docker
+
+default_quotas:
+  cpu_cores: 2
+  ram_gb: 4
+  disk_gb: 10
+  max_processes: 64
+  max_file_descriptors: 1024
+  max_network_bandwidth_mbps: 20
+  max_network_connections: 50
+  max_gpu_hours: null
+  max_execution_time_seconds: 7200   # 2 hours
+  max_concurrent_capabilities:
+    browser: 2
+
+network_policy:
+  egress_domain_allowlist: []  # populated per-mission by operator; empty = deny-all until configured
+  allowed_protocols: [https, http]
+  blocked_ip_ranges:
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - 127.0.0.1/32
+    - 169.254.169.254/32
