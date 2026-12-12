@@ -1,0 +1,41 @@
+# Platform-wide Network Policy (deterministic, non-AI enforced)
+# See ../../docs/05-security-architecture.md §"Network policy"
+# This policy is authoritative over every World profile. A World profile
+# may further RESTRICT network access; it can never LOOSEN this baseline.
+
+default_egress: deny
+
+allowed_protocols:
+  - https
+  - http
+
+# Hard, non-configurable minimums enforced regardless of World profile.
+# These entries can never be removed by any World profile or Governor decision.
+always_blocked_ranges:
+  - cidr: 10.0.0.0/8
+    reason: private range (RFC 1918)
+  - cidr: 172.16.0.0/12
+    reason: private range (RFC 1918)
+  - cidr: 192.168.0.0/16
+    reason: private range (RFC 1918)
+  - cidr: 127.0.0.0/8
+    reason: loopback
+  - cidr: 169.254.169.254/32
+    reason: cloud metadata endpoint -- most common container-escape/credential-theft vector
+
+routing:
+  all_outbound_via: network_gateway_proxy
+  direct_socket_access: never_permitted
+
+inbound:
+  default: deny
+  exceptions:
+    - preview_urls   # only via provisioned, proxied, rate-limited preview URL capability
+
+logging:
+  log_allowed_connections: true
+  log_denied_connections: true
+  fields: [source_capability, destination, protocol, bytes_transferred, decision]
+
+bandwidth_quota_enforcement: cgroups + traffic_shaping
+connection_rate_limiting: enabled
