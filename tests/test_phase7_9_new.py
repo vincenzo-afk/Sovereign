@@ -203,3 +203,32 @@ def test_egress_closed_on_destroy(platform, react_session):
     assert wid in platform.egress
     platform.close_session(react_session["session_id"])
     assert wid not in platform.egress
+
+
+def test_groq_schema_failure_retried_once():
+    class BadRequestError(Exception):
+        pass
+    fake = FakeGroq(verdict())
+    orig = fake.chat.completions.create
+    n = {"i": 0}
+
+    def flaky(**kw):
+        n["i"] += 1
+        if n["i"] == 1:
+            raise BadRequestError("Error code: 400 - {'error': {'code': 'json_validate_failed'}}")
+        return orig(**kw)
+    fake.chat.completions.create = flaky
+    from sovereign.governor.base import GovernorInput
+    gi = GovernorInput("r", "files.read", {"path": "/workspace/x"}, {"result": "PERMITTED"}, {"description": REACT}, {}, {})
+    g = GroqGovernor(client=fake)
+    assert g.decide(gi).decision == "ALLOW" and g.usage["schema_retries"] == 1
+
+
+def test_rate_limit_classified_and_falls_back(tmp_path):
+    class RateLimitError(Exception):
+        status_code = 429
+    sup = GovernorSupervisor(primary=GroqGovernor(client=FakeGroq(raise_exc=RateLimitError("429"))), fallback=RuleGovernor())
+    p = make_platform(tmp_path, governor=sup)
+    s = p.open_session("a", description=REACT, world_profile_hint="react-development")
+    assert p.call(s["session_id"], "files.write", {"path": "/workspace/a", "content": "x"})["status"] == "ok"
+    assert sup.metrics["failures"]["rate_limited"] == 1 and sup.metrics["fallbacks"] == 1
