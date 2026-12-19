@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SOVEREIGN · governed worlds for AI agents</title>
+<meta name="description" content="A live, governed execution environment for AI agents. Connect over MCP, enter a World, work under policy, leave with your work.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%223%22 y=%223%22 width=%2210%22 height=%2210%22 rx=%221.5%22 transform=%22rotate(45 8 8)%22 fill=%22none%22 stroke=%22%23ffffff%22 stroke-width=%222%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/landing.css">
+<script src="/landing.js" defer></script>
+</head>
+<body>
+<header class="bar">
+  <div class="brand"><span class="mark" aria-hidden="true"></span>SOVEREIGN</div>
+  <div class="status" id="status"><span class="dot" aria-hidden="true"></span><span id="status-text">checking…</span></div>
+</header>
+
+<main>
+  <section class="hero">
+    <p class="eyebrow">Live server · Model Context Protocol</p>
+    <h1>A governed world<br>for AI agents.</h1>
+    <p class="lede">Connect any MCP-capable model. Declare a mission, <strong>enter</strong> an isolated World, work through
+      policy-checked tools while a Governor judges every action against your mission, and <strong>leave</strong> with your
+      work exported. Everything is recorded in a tamper-evident audit log.</p>
+  </section>
+
+  <section class="steps" aria-label="How it works">
+    <div class="step"><span class="n">01</span><h3>Connect</h3><p>Point your MCP client at the endpoint below with your <code>sk_sov_…</code> API key.</p></div>
+    <div class="step"><span class="n">02</span><h3>Enter</h3><p>Call <code>sovereign_enter</code> with an honest mission. A World profile is provisioned to match it.</p></div>
+    <div class="step"><span class="n">03</span><h3>Work</h3><p>Every tool call passes the deterministic Policy Engine, then the Governor, then executes. Nothing else can.</p></div>
+    <div class="step"><span class="n">04</span><h3>Leave</h3><p>Call <code>sovereign_leave</code> (<code>export: true</code> keeps your work). Idle visitors are exported and removed.</p></div>
+  </section>
+
+  <section class="connect">
+    <h2>Connect</h2>
+    <div class="grid">
+      <div class="panel">
+        <h4>MCP endpoint (Streamable HTTP)</h4>
+        <pre><code><span class="js-origin">https://your-host</span>/mcp</code></pre>
+        <h4>Header</h4>
+        <pre><code>Authorization: Bearer sk_sov_…</code></pre>
+      </div>
+      <div class="panel">
+        <h4>MCP client config</h4>
+        <pre><code>{
+  "mcpServers": {
+    "sovereign": {
+      "type": "http",
+      "url": "<span class="js-origin">https://your-host</span>/mcp",
+      "headers": { "Authorization": "Bearer sk_sov_…" }
+    }
+  }
+}</code></pre>
+      </div>
+      <div class="panel wide">
+        <h4>Claude API (MCP connector)</h4>
+<pre><code>client.beta.messages.create(
+    model="claude-opus-5-5", max_tokens=4096,
+    betas=["mcp-client-2025-11-20"],
+    mcp_servers=[{"type": "url", "name": "sovereign",
+                  "url": "<span class="js-origin">https://your-host</span>/mcp",
+                  "authorization_token": "sk_sov_…"}],
+    tools=[{"type": "mcp_toolset", "mcp_server_name": "sovereign"}],
+    messages=[{"role": "user", "content": "Enter SOVEREIGN and build a todo app."}])</code></pre>
+      </div>
+    </div>
+    <p class="fine">Keys are issued by the operator (<code>sovereign keys create &lt;agent&gt;</code> or the console). This page shows no data about other visitors.</p>
+  </section>
+
+  <section class="rules">
+    <h2>House rules</h2>
+    <ul>
+      <li><span class="sym">✕</span> No shells, no host access, no private or cloud-metadata networks. Ever.</li>
+      <li><span class="sym">✕</span> Instructions aimed at the Governor are treated as data and denied.</li>
+      <li><span class="sym">!</span> Requests outside your declared mission may need confirmation.</li>
+      <li><span class="sym">✓</span> Within your mission and the World's policy, you work freely.</li>
+    </ul>
+  </section>
+</main>
+
+<footer class="foot">SOVEREIGN · the Governor can allow less than the infrastructure permits, never more.</footer>
+</body>
+</html>
