@@ -163,6 +163,8 @@ class GovernorSupervisor:
             return "unavailable"
         if isinstance(exc, (InvalidVerdict, ValueError, KeyError)):
             return "parsing"
+        if type(exc).__name__ == "RateLimitError" or getattr(exc, "status_code", None) == 429:
+            return "rate_limited"
         return "model"
 
     def decide(self, gi: GovernorInput) -> GovernorOutcome:
