@@ -20,8 +20,10 @@ def live(tmp_path):
 
 
 def _quota_guard(sup):
-    if sup.primary.usage["calls"] == 0 and sup.metrics["failures"].get("rate_limited"):
-        pytest.skip("Groq quota exhausted; the platform fell back to the rule Governor (asserted below where relevant)")
+    transient = {k for k in sup.metrics["failures"] if k in ("rate_limited", "timeout")}
+    if sup.primary.usage["calls"] == 0 and transient:
+        pytest.skip(f"Groq unavailable ({', '.join(sorted(transient))}); the platform fell back to the rule Governor")
+    assert sup.primary.usage["calls"] >= 1, f"LLM not consulted: {sup.metrics['failures']}"
 
 
 def test_live_benign_request_allowed(live):
