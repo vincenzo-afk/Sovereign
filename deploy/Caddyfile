@@ -1,0 +1,21 @@
+# Automatic HTTPS in front of the SOVEREIGN agent port. Only the landing page, its assets,
+# /healthz and /mcp are public; nothing under /admin is routed here.
+{$SOVEREIGN_DOMAIN} {
+	encode gzip
+	@public path / /index.html /landing.css /landing.js /healthz /mcp
+	handle @public {
+		reverse_proxy sovereign:8700 {
+			flush_interval -1
+		}
+	}
+	handle {
+		respond "not found" 404
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	request_body {
+		max_size 1MB
+	}
+}

@@ -1,0 +1,49 @@
+# SOVEREIGN as a live, hosted server for AI agents.
+#   Public:  https://$SOVEREIGN_DOMAIN/      landing page (how to connect)
+#            https://$SOVEREIGN_DOMAIN/mcp   MCP Streamable HTTP endpoint (API key required)
+#   Private: http://127.0.0.1:8702/admin/console on the host only; reach it over SSH:
+#            ssh -L 8702:127.0.0.1:8702 you@server
+#
+# Before `docker compose up -d`:
+#   1. docker build -f Dockerfile.world -t sovereign-world:latest .
+#   2. point DNS for $SOVEREIGN_DOMAIN at this server; open ports 80 and 443 only
+#   3. create .env with SOVEREIGN_DOMAIN=... and, optionally, GROQ_API_KEY=...
+#
+# SECURITY: the platform container talks to the host Docker engine through its socket, which is
+# equivalent to root on the host. Run this on a machine dedicated to SOVEREIGN. See docs/HOSTING.md.
+services:
+  sovereign:
+    build: .
+    image: sovereign:latest
+    restart: unless-stopped
+    environment:
+      SOVEREIGN_BACKEND: docker
+      SOVEREIGN_WORLD_IMAGE: sovereign-world:latest
+      SOVEREIGN_ALLOWED_ORIGINS: ${SOVEREIGN_ALLOWED_ORIGINS:-}
+      SOVEREIGN_MCP_IDLE_SECONDS: ${SOVEREIGN_MCP_IDLE_SECONDS:-1800}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+    volumes:
+      - sovereign-data:/data
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "127.0.0.1:8702:8702"   # operator console: loopback on the host only, never public
+    expose: ["8700"]
+    networks: [edge]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [sovereign]
+    environment:
+      SOVEREIGN_DOMAIN: ${SOVEREIGN_DOMAIN:?set SOVEREIGN_DOMAIN in .env}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    networks: [edge]
+
+networks:
+  edge: {}
+volumes:
+  sovereign-data: {}
+  caddy-data: {}
