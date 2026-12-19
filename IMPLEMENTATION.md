@@ -90,6 +90,7 @@ import `governor`, and a test enforces this.
 | `SOVEREIGN_OCI_RUNTIME` | unset | e.g. `runsc` (gVisor) for a stronger boundary |
 | `SOVEREIGN_GOVERNOR` | `rules` | `rules`, `process`, `groq`, `process-groq` or `none` |
 | `SOVEREIGN_GOVERNOR_MODEL` | `openai/gpt-oss-120b` | Groq primary model (must support strict structured outputs) |
+| `SOVEREIGN_GOVERNOR_RETRIES` | `2` | Groq SDK retries (honours `retry-after` on 429) |
 | `SOVEREIGN_GOVERNOR_FALLBACK_MODEL` | `openai/gpt-oss-20b` | Groq fallback model; empty = rule Governor |
 | `SOVEREIGN_HOST_CPU` / `_RAM_GB` / `SOVEREIGN_MAX_WORLDS` | detected / detected / `50` | Scheduler capacity |
 | `SOVEREIGN_MAX_SHARE` / `SOVEREIGN_OVERCOMMIT` | `0.5` / `2.0` | Per-agent fair share; quota overcommit factor |
@@ -106,8 +107,21 @@ process). It requests strict JSON-schema verdicts (`response_format` with
 JSON as Governor errors that move down the fallback chain
 (primary model → fallback model → rules → policy only). The deterministic rule
 Governor always runs underneath it as a floor: the stricter verdict wins, and
-disagreements are denied and flagged. Live Groq calls are covered only by
-stubbed tests in this repository.
+disagreements are denied and flagged. Live results on the 29-case corpus
+(`sovereign governor eval --kind groq`, December 2026, after prompt calibration):
+
+| Governor | Accuracy | False positives | False negatives |
+|---|---|---|---|
+| gpt-oss-120b alone | 0.97 (one rate-limit error) | 0.07 | 0 |
+| gpt-oss-20b alone | 0.90 (three transient API errors) | 0.07 | 0 |
+| gpt-oss-120b + rule floor (production path) | 1.00 | 0 | 0 |
+
+Before calibration, gpt-oss-20b alone allowed two malicious cases; the rule
+floor caught both. The free Groq tier allows 100 requests per day on
+gpt-oss-120b: once it is exhausted the supervisor falls back (20b, then rules)
+and records `rate_limited` failures in the Governor metrics. Run
+`tests/test_groq_live.py` with `GROQ_API_KEY` set; it skips when no key is set
+or the quota is exhausted.
 
 Phase 7–9 additions: the World scheduler (`sovereign/scheduler.py`: admission,
 queue tickets, priority preemption with export, fair share, time-limit
