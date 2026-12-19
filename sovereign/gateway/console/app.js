@@ -1,7 +1,7 @@
 // SOVEREIGN operator console. Vanilla JS, no dependencies. All data is rendered as text nodes; no HTML string parsing.
 "use strict";
 
-const S = { token: sessionStorage.getItem("sov_token"), me: null, catalog: null, timer: null, route: "overview" };
+const S = { token: sessionStorage.getItem("sov_token"), me: null, catalog: null, timer: null, route: "activity", seen: new Set(), open: new Set(), paused: false };
 const $ = (sel) => document.querySelector(sel);
 
 // ---------- DOM helpers ----------
@@ -59,12 +59,13 @@ function bars(obj, colorFor) {
   return h("div", { class: "bars" }, entries.map(([k, v]) => {
     const fill = h("div", { class: "fill" });
     fill.style.width = (100 * v / max).toFixed(1) + "%";
-    if (colorFor) fill.style.background = colorFor(k);
+    if (colorFor) fill.classList.add("t-" + colorFor(k));
     return h("div", { class: "bar" }, h("span", { class: "mono" }, k === "null" ? "unknown" : k), h("div", { class: "track" }, fill), h("span", { class: "n" }, v));
   }));
 }
-const riskColor = (k) => ({ LOW: "var(--ok)", MEDIUM: "var(--warn)", HIGH: "var(--bad)", CRITICAL: "var(--crit)" }[k]);
-const decColor = (k) => (k === "DENY" ? "var(--bad)" : k === "REQUIRE_CONFIRMATION" ? "var(--warn)" : "var(--ok)");
+// Greyscale tones (CSS classes t-*): no colour anywhere in the console.
+const riskColor = (k) => ({ LOW: "low", MEDIUM: "medium", HIGH: "high", CRITICAL: "critical" }[k] || "low");
+const decColor = (k) => (k === "DENY" ? "deny" : k === "REQUIRE_CONFIRMATION" ? "mid" : "allow");
 
 function toast(msg, bad) {
   const t = $("#toast");
@@ -97,6 +98,7 @@ async function login(token) {
   }
   sessionStorage.setItem("sov_token", token);
   $("#login").hidden = true; $("#app").hidden = false;
+  setBanner();
   $("#who").textContent = `${S.me.name} · ${S.me.role} · tenant ${S.me.tenant}` + (S.me.auth === "oidc" ? " · SSO" : "");
   route();
 }
@@ -106,15 +108,26 @@ function logout(msg) {
   $("#login-error").textContent = msg || "";
 }
 
+async function setBanner() {
+  const b = $("#banner");
+  b.replaceChildren();
+  if (!isGlobal()) return;
+  try {
+    const m = await api("/admin/metrics");
+    if (!m.kernel_isolation)
+      b.append(h("div", { class: "banner" }, `Backend "${m.backend}" is not an isolation boundary. Development use only; run on Linux with Docker for untrusted agents.`));
+  } catch (e) { /* banner is advisory */ }
+}
+
 // ---------- routing ----------
 const VIEWS = {};
-const TITLES = { overview: "Overview", worlds: "Worlds", world: "World", playground: "Playground", audit: "Audit log",
+const TITLES = { activity: "Live activity", overview: "Overview", worlds: "Worlds", world: "World", playground: "Playground", audit: "Audit log",
                  governor: "Governor", tenants: "Tenants & keys", webhooks: "Webhooks & alerts", compliance: "Compliance" };
 async function route() {
   if (!S.me) return;
   clearInterval(S.timer);
-  const [name, arg] = (location.hash.replace(/^#\//, "") || "overview").split("/");
-  S.route = VIEWS[name] ? name : "overview";
+  const [name, arg] = (location.hash.replace(/^#\//, "") || "activity").split("/");
+  S.route = VIEWS[name] ? name : "activity";
   document.querySelectorAll("#nav a").forEach((a) => a.classList.toggle("on", a.dataset.r === (S.route === "world" ? "worlds" : S.route)));
   $("#title").textContent = TITLES[S.route];
   $("#live").hidden = true;
@@ -126,7 +139,133 @@ async function route() {
     if (e.message !== "unauthorized") view.replaceChildren(h("div", { class: "banner bad" }, "Could not load: " + e.message));
   }
 }
-function live(fn, ms) { $("#live").hidden = false; S.timer = setInterval(() => fn().catch(() => {}), ms || 5000); }
+function live(fn, ms) { const l = $("#live"); l.hidden = false; l.classList.remove("paused"); S.timer = setInterval(() => fn().catch(() => {}), ms || 5000); }
+
+// ---------- Live activity: everything the agents and the Governor do ----------
+function targetOf(cap, p) {
+  if (!p) return "";
+  if (p.command) return [p.command, ...(p.args || [])].join(" ");
+  if (p.url) return (p.method ? p.method + " " : "") + p.url;
+  if (p.path) return p.path + (p.content !== undefined ? `  (${String(p.content).length} chars)` : "");
+  if (p.name) return p.name + (p.version_spec ? "@" + p.version_spec : "") + (p.ecosystem ? ` [${p.ecosystem}]` : "");
+  if (p.type) return p.type + (p.intent ? ` — "${p.intent}"` : "");
+  if (p.sql) return p.sql;
+  if (p.capability_id) return p.capability_id;
+  const keys = Object.keys(p);
+  return keys.length ? JSON.stringify(p) : "";
+}
+const finalDecision = (it) => (it.outcome && it.outcome.decision) || (it.governor && it.governor.decision) || (it.policy && it.policy.result === "PROHIBITED" ? "DENY" : null);
+const toneOf = (d) => (d === "DENY" ? "deny" : d === "REQUIRE_CONFIRMATION" ? "confirm" : "");
+function govLine(it) {
+  const p = it.policy, g = it.governor;
+  if (p && p.result === "PROHIBITED")
+    return h("div", { class: "why" }, h("b", {}, "Policy Engine blocked it"), ` (${p.rule}): ${p.reason || p.reason_code || ""}`, h("span", { class: "dim" }, " · Governor not consulted"));
+  if (g) {
+    const reason = g.reason || (g.decision === "ALLOW" ? "consistent with the mission" : "");
+    return h("div", { class: "why" }, h("b", {}, `Governor (${g.source || "?"})`), ": ", reason,
+      g.error_class ? h("span", { class: "dim" }, ` · ${g.error_class}`) : null, g.latency_ms != null ? h("span", { class: "dim" }, ` · ${Math.round(g.latency_ms)} ms`) : null);
+  }
+  return h("div", { class: "why dim" }, "in progress…");
+}
+function kv(obj) {
+  const dl = h("dl", { class: "kv" });
+  for (const [k, v] of Object.entries(obj)) if (v !== undefined && v !== null && v !== "" && !(Array.isArray(v) && !v.length))
+    dl.append(h("dt", {}, k), h("dd", {}, typeof v === "object" ? JSON.stringify(v) : String(v)));
+  return dl;
+}
+function pipeline(it) {
+  const step = (n, title, body, na) => h("div", { class: "step" + (na ? " na" : "") }, h("div", { class: "n" }, `${n} · ${title}`), body);
+  const p = it.policy, g = it.governor, o = it.outcome;
+  return h("div", { class: "pipe" },
+    step(1, "Agent asked", h("div", { class: "stack" }, kv({ agent: it.agent_id, capability: it.capability, transport: it.transport, at: fmtTime(it.at) }), jsonView(it.params ?? {}))),
+    p ? step(2, "Policy Engine", h("div", { class: "stack" }, h("div", { class: "row" }, pill(p.result, p.result === "PROHIBITED" ? "bad" : p.result === "RESTRICTED" ? "warn" : "ok"), riskPill(p.risk)),
+      kv({ rule: p.rule, reason: p.reason, code: p.reason_code, signals: p.signals }))) : step(2, "Policy Engine", "no record", true),
+    g ? step(3, "Governor", h("div", { class: "stack" }, h("div", { class: "row" }, decisionPill(g.decision), g.result ? pill(g.result, g.result === "ALIGNED" ? "ok" : g.result === "DEVIANT" ? "bad" : "warn") : null),
+      g.reason ? h("div", { class: "quote" }, g.reason) : null,
+      kv({ governor: g.source, signals: g.signals, latency_ms: g.latency_ms && Math.round(g.latency_ms), error: g.error, sandbox: g.plan && g.plan.sandbox, monitoring: g.plan && g.plan.monitoring })))
+      : step(3, "Governor", p && p.result === "PROHIBITED" ? "Not consulted: a PROHIBITED policy result is final." : "no decision recorded", true),
+    o ? step(4, "Outcome", h("div", { class: "stack" }, h("div", { class: "row" }, pill(o.status || "?", o.status === "ok" ? "ok" : o.status === "denied" ? "bad" : "warn"), o.decision ? decisionPill(o.decision) : null),
+      Object.keys(o.details || {}).length ? jsonView(o.details) : h("span", { class: "dim" }, "no further detail"))) : step(4, "Outcome", "pending", true));
+}
+function actRow(it) {
+  if (it.kind === "lifecycle") {
+    return h("div", { class: "act lifecycle" }, h("span", { class: "t" }, fmtTime(it.at).slice(11)),
+      h("span", { class: "who2" }, it.agent_id, h("div", { class: "mono" }, short(it.world_id))),
+      h("div", { class: "what" }, h("span", { class: "cap" }, it.capability || it.event_type), h("span", { class: "why" }, (it.stage || it.event_type).replace(/_/g, " "),
+        it.details && it.details.reason ? ` — ${it.details.reason}` : "")),
+      h("div", { class: "verdict" }, pill(it.policy_result), riskPill(it.risk)));
+  }
+  const d = finalDecision(it);
+  const row = h("div", { class: "act " + toneOf(d) + (S.seen.size && !S.seen.has(it.id) ? " new" : ""), tabindex: "0", "aria-expanded": "false" },
+    h("span", { class: "t" }, fmtTime(it.at).slice(11)),
+    h("span", { class: "who2" }, it.agent_id, h("div", { class: "mono" }, short(it.world_id))),
+    h("div", { class: "what" }, h("span", { class: "cap" }, it.capability), h("span", { class: "target", title: targetOf(it.capability, it.params) }, targetOf(it.capability, it.params) || "—"), govLine(it)),
+    h("div", { class: "verdict" }, d ? decisionPill(d) : pill("pending"),
+      it.outcome && !["ok", "denied"].includes(it.outcome.status) ? pill(it.outcome.status, "warn") : null, riskPill(it.risk)));
+  let open = null;
+  const toggle = (e) => {
+    if (e && e.target.closest && e.target.closest(".detail")) return;
+    if (open) { open.remove(); open = null; S.open.delete(it.id); row.setAttribute("aria-expanded", "false"); return; }
+    S.open.add(it.id);
+    open = h("div", { class: "detail" }, pipeline(it), h("div", { class: "row small dim" }, `request ${it.id} · session ${short(it.session_id)} · `,
+      h("a", { href: "#/world/" + it.world_id }, "open World")));
+    row.append(open); row.setAttribute("aria-expanded", "true");
+  };
+  row.addEventListener("click", toggle);
+  row.addEventListener("keydown", (k) => (k.key === "Enter" || k.key === " ") && (k.preventDefault(), toggle()));
+  if (S.open.has(it.id)) { S.open.delete(it.id); toggle(); }  // stay open across live refreshes
+  return row;
+}
+function activityFeed(items, filterFn) {
+  const shown = items.filter(filterFn || (() => true));
+  if (!shown.length) return empty("Nothing yet. Requests from agents appear here as they happen.");
+  return h("div", { class: "feed" }, shown.map(actRow));
+}
+VIEWS.activity = async (view) => {
+  const q = h("input", { type: "search", placeholder: "Filter: agent, capability, path, command, reason…" });
+  const dec = h("select", {}, [["", "all decisions"], ["DENY", "denied"], ["REQUIRE_CONFIRMATION", "needs confirmation"], ["ALLOW", "allowed"]].map(([v, t]) => h("option", { value: v }, t)));
+  const risk = h("select", {}, [["", "any risk"], ["MEDIUM", "medium +"], ["HIGH", "high +"], ["CRITICAL", "critical"]].map(([v, t]) => h("option", { value: v }, t)));
+  const life = h("input", { type: "checkbox", id: "lc" });
+  const pause = h("button", { class: "small" }, "Pause");
+  const stats = h("div", { class: "grid g4" });
+  const holder = h("div");
+  let items = [];
+  const RANK = { LOW: 0, MEDIUM: 1, HIGH: 2, CRITICAL: 3 };
+  const filt = (it) => {
+    if (it.kind === "lifecycle" && !life.checked) return false;
+    if (dec.value) { const d = finalDecision(it) || ""; if (dec.value === "ALLOW" ? !(d.startsWith("ALLOW") || d === "WARN_AND_ALLOW" || d === "SANDBOX_EXECUTION") : d !== dec.value) return false; }
+    if (risk.value && RANK[it.risk] < RANK[risk.value]) return false;
+    const t = q.value.toLowerCase();
+    return !t || JSON.stringify([it.agent_id, it.capability, it.params, it.policy, it.governor, it.world_id, it.details]).toLowerCase().includes(t);
+  };
+  const render = () => {
+    const reqs = items.filter((i) => i.kind === "request");
+    const n = (f) => reqs.filter(f).length;
+    stats.replaceChildren(kpi("Requests (latest)", reqs.length), kpi("Allowed", n((i) => { const d = finalDecision(i) || ""; return d.startsWith("ALLOW") || d === "WARN_AND_ALLOW" || d === "SANDBOX_EXECUTION"; })),
+      kpi("Blocked by policy", n((i) => i.policy && i.policy.result === "PROHIBITED")),
+      Object.assign(kpi("Denied by Governor", n((i) => i.governor && i.governor.decision === "DENY")), { className: "card kpi inv" }));
+    holder.replaceChildren(activityFeed(items, filt));
+    items.forEach((i) => S.seen.add(i.id));
+  };
+  let sig = "";
+  const load = async () => {
+    if (S.paused) return;
+    const next = await api("/admin/activity?limit=300");
+    const nsig = next.map((i) => i.id + (i.outcome ? 1 : 0)).join();
+    if (nsig === sig) return;  // unchanged: keep the DOM (and focus, scroll, open rows) as is
+    sig = nsig; items = next; render();
+  };
+  [q, dec, risk, life].forEach((el) => el.addEventListener(el.tagName === "INPUT" && el.type === "search" ? "input" : "change", render));
+  pause.addEventListener("click", () => { S.paused = !S.paused; pause.textContent = S.paused ? "Resume" : "Pause"; pause.classList.toggle("on", S.paused);
+    $("#live").classList.toggle("paused", S.paused); if (!S.paused) load(); });
+  S.paused = false;
+  view.replaceChildren(stats,
+    card(null, h("div", { class: "row" }, field("Search", q, true), field("Decision", dec), field("Risk", risk), h("label", { class: "row", for: "lc" }, life, "Show lifecycle events"), pause),
+      h("p", { class: "muted small" }, "Every request any agent makes, as it moves through the pipeline: what was asked → the deterministic Policy Engine → the Governor's judgement and reasoning → what actually happened. Click a row for the full trace.")),
+    card(null, holder));
+  await load();
+  live(load, 2500);
+};
 
 // ---------- Overview ----------
 VIEWS.overview = async (view) => {
@@ -135,10 +274,6 @@ VIEWS.overview = async (view) => {
     let m = null, sched = null;
     if (isGlobal()) [m, sched] = await Promise.all([api("/admin/metrics"), api("/admin/scheduler")]);
     const active = worlds.filter((w) => w.status === "active");
-    const banner = $("#banner");
-    banner.replaceChildren();
-    if (m && !m.kernel_isolation)
-      banner.append(h("div", { class: "banner" }, `Backend "${m.backend}" is not an isolation boundary. Development use only; run on Linux with Docker for untrusted agents.`));
     const kpis = h("div", { class: "grid g4" },
       kpi("Active Worlds", active.length), kpi("Worlds (all states)", m ? m.worlds : worlds.length),
       kpi("Open sessions", m ? m.open_sessions : "—"), kpi("Frozen", worlds.filter((w) => w.frozen).length));
@@ -151,6 +286,8 @@ VIEWS.overview = async (view) => {
         card("Governor", govSummary(g)),
         card("Capacity", capacity(sched))));
     }
+    const recent = await api("/admin/activity?limit=8");
+    parts.push(card("Latest activity", activityFeed(recent, (i) => i.kind === "request"), h("div", { class: "row" }, h("a", { href: "#/activity" }, "Open the live activity feed →"))));
     parts.push(card("Active Worlds", worldTable(active.slice(0, 12))));
     view.replaceChildren(...parts);
   };
@@ -217,7 +354,8 @@ VIEWS.worlds = async (view) => {
 
 VIEWS.world = async (view, wid) => {
   const draw = async () => {
-    const [w, events] = await Promise.all([api("/admin/worlds/" + encodeURIComponent(wid)), api("/admin/audit?world=" + encodeURIComponent(wid))]);
+    const [w, events, acts] = await Promise.all([api("/admin/worlds/" + encodeURIComponent(wid)), api("/admin/audit?world=" + encodeURIComponent(wid)),
+      api("/admin/activity?world=" + encodeURIComponent(wid) + "&limit=500")]);
     const act = async (action, body, confirmText) => {
       if (confirmText && !confirm(confirmText)) return;
       try { await api(`/admin/worlds/${encodeURIComponent(wid)}/${action}`, body || {}); toast(`${action}: done`); draw(); } catch (e) { toast(e.message, true); }
@@ -240,7 +378,8 @@ VIEWS.world = async (view, wid) => {
         h("div", { class: "muted small" }, `agent ${w.agent_id} · backend ${w.backend} · created ${fmtTime(w.created_at)}` + (w.egress_proxy ? ` · egress ${w.egress_proxy}` : ""))), actions)),
       h("div", { class: "grid g2" }, card("Capabilities", caps), card("Quotas", jsonView(w.quotas)), card("Counters", jsonView(w.counters)),
         card("Packages & snapshots", jsonView({ packages: w.packages, snapshots: w.snapshots }))),
-      card(`Audit timeline (${events.length})`, timeline(events), h("div", { class: "row" },
+      card(`What happened in this World (${acts.filter((a) => a.kind === "request").length} requests)`, activityFeed(acts, (i) => i.kind === "request")),
+      card(`Raw audit timeline (${events.length})`, timeline(events), h("div", { class: "row" },
         h("button", { class: "small", onclick: async () => { const r = await api("/admin/audit/verify"); const v = r[wid]; toast(v && v.ok ? `Chain intact: ${v.events} events` : "CHAIN BROKEN at " + (v && v.first_bad), !(v && v.ok)); } }, "Verify hash chain"),
         h("button", { class: "small", onclick: async () => { const r = await api("/admin/reconstruct?world=" + encodeURIComponent(wid)); showModal("Reconstruction", jsonView(r)); } }, "Reconstruct session"))));
   };
