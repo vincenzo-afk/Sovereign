@@ -121,7 +121,7 @@ async function setBanner() {
 
 // ---------- routing ----------
 const VIEWS = {};
-const TITLES = { activity: "Live activity", overview: "Overview", worlds: "Worlds", world: "World", playground: "Playground", audit: "Audit log",
+const TITLES = { activity: "Live activity", agents: "Agents inside", overview: "Overview", worlds: "Worlds", world: "World", playground: "Playground", audit: "Audit log",
                  governor: "Governor", tenants: "Tenants & keys", webhooks: "Webhooks & alerts", compliance: "Compliance" };
 async function route() {
   if (!S.me) return;
@@ -268,15 +268,65 @@ VIEWS.activity = async (view) => {
 };
 
 // ---------- Overview ----------
+const ago = (t) => {
+  if (!t) return "";
+  const s = Math.max(0, (Date.now() - (typeof t === "number" ? t * 1000 : Date.parse(t))) / 1000);
+  return s < 60 ? `${Math.round(s)}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`;
+};
+VIEWS.agents = async (view) => {
+  let sig = "";
+  const draw = async () => {
+    const p = await api("/admin/presence");
+    const next = JSON.stringify([p.inside.map((a) => [a.world_id, a.requests, a.last_activity, a.frozen]), p.moves.slice(0, 40).map((m) => m.at + m.move), p.mcp_connections, p.queued]);
+    if (next === sig) return view.querySelectorAll("[data-ago]").forEach((el) => (el.textContent = ago(el.dataset.ago)));
+    sig = next;
+    const kpis = h("div", { class: "grid g4" },
+      kpi("Agents inside", p.inside.length), kpi("Via MCP", p.inside.filter((a) => a.via === "mcp").length),
+      kpi("MCP connections", p.mcp_connections), kpi("Waiting in queue", p.queued));
+    const leave = (a) => h("button", { class: "small ghost", onclick: async (e) => {
+      e.stopPropagation();
+      if (!confirm(`Remove ${a.agent_id} from ${a.world_id}? Their work is exported first.`)) return;
+      try { await api(`/admin/worlds/${a.world_id}/close`, { export: true }); toast("Agent removed; work exported"); sig = ""; draw(); } catch (err) { toast(err.message, true); }
+    } }, "Remove");
+    const inside = p.inside.length ? h("div", { class: "tablewrap" }, h("table", {},
+      h("thead", {}, h("tr", {}, ["Agent", "Model", "Via", "Mission", "World", "Last action", "Requests", "Denied", "Entered", ""].map((t) => h("th", {}, t)))),
+      h("tbody", {}, p.inside.map((a) => h("tr", { class: "click", tabindex: "0", onclick: () => (location.hash = "#/world/" + a.world_id),
+        onkeydown: (e) => e.key === "Enter" && (location.hash = "#/world/" + a.world_id) },
+        h("td", {}, h("span", { class: "presence" + (a.frozen ? " frozen" : "") }), " ", a.agent_id),
+        h("td", { class: "small" }, a.model || h("span", { class: "muted" }, "unknown")),
+        h("td", {}, pill(a.via.toUpperCase(), a.via === "mcp" ? "ok" : "")),
+        h("td", { class: "small clip" }, a.mission || ""),
+        h("td", { class: "mono" }, short(a.world_id), " ", h("span", { class: "muted small" }, a.profile)),
+        h("td", { class: "small" }, h("span", { class: "mono" }, a.last_action || "—"), " ", h("span", { class: "muted", "data-ago": a.last_activity || "" }, ago(a.last_activity))),
+        h("td", {}, String(a.requests)), h("td", {}, a.denied ? pill(String(a.denied), "bad") : h("span", { class: "muted" }, "0")),
+        h("td", { class: "muted small", "data-ago": a.entered_at || "" }, ago(a.entered_at)),
+        h("td", {}, can("operator") && !a.frozen ? leave(a) : null)))))) : empty("Nobody is inside right now. Agents appear here the moment they call sovereign_enter.");
+    const moves = p.moves.length ? h("div", { class: "moves" }, p.moves.slice(0, 60).map((m) =>
+      h("div", { class: "move " + m.move },
+        h("span", { class: "arrow" }, m.move === "entered" ? "→ IN" : "← OUT"),
+        h("span", { class: "muted small mono" }, fmtTime(m.at)),
+        h("span", {}, h("strong", {}, m.agent_id), m.model ? h("span", { class: "muted small" }, " · " + m.model) : null),
+        h("a", { class: "mono small", href: "#/world/" + m.world_id }, short(m.world_id)),
+        h("span", { class: "muted small clip" }, m.detail || "")))) : empty("No arrivals or departures yet.");
+    view.replaceChildren(kpis, card("Inside now", inside), card("Arrivals & departures", moves),
+      card("Let a hosted model in", h("p", { class: "small" }, "Issue the model an API key (Tenants & keys), then point its MCP client at ",
+        h("code", {}, location.protocol + "//" + location.hostname + ":8700/mcp"), " with the header ", h("code", {}, "Authorization: Bearer sk_sov_…"),
+        ". It calls sovereign_enter to come in and sovereign_leave to go. Idle visitors are exported and removed automatically.")));
+  };
+  await draw();
+  live(draw, 3000);
+};
+
 VIEWS.overview = async (view) => {
   const draw = async () => {
     const worlds = await api("/admin/worlds");
     let m = null, sched = null;
     if (isGlobal()) [m, sched] = await Promise.all([api("/admin/metrics"), api("/admin/scheduler")]);
     const active = worlds.filter((w) => w.status === "active");
+    const pres = await api("/admin/presence");
     const kpis = h("div", { class: "grid g4" },
       kpi("Active Worlds", active.length), kpi("Worlds (all states)", m ? m.worlds : worlds.length),
-      kpi("Open sessions", m ? m.open_sessions : "—"), kpi("Frozen", worlds.filter((w) => w.frozen).length));
+      kpi("Agents inside", h("a", { href: "#/agents" }, String(pres.inside.length))), kpi("Frozen", worlds.filter((w) => w.frozen).length));
     const parts = [kpis];
     if (m) {
       const g = m.governor;
