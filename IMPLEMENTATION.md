@@ -153,7 +153,7 @@ sovereign compliance --tenant acme --format md
 
 Webhook deliveries are JSON POSTs signed with
 `X-Sovereign-Signature: sha256=HMAC(secret, timestamp + "." + body)` and
-`X-Sovereign-Timestamp`. Admin API additions: `/admin/compliance`,
+`X-Sovereign-Timestamp`. Admin API additions: `/admin/activity`, `/admin/compliance`,
 `/admin/scheduler`, `/admin/whoami`, `POST /admin/webhooks`. Tenant-scoped
 tokens see only their tenant's Worlds and audit streams.
 
@@ -168,6 +168,7 @@ The admin API (`make_admin_handler`) accepts either a bearer admin token or an O
 
 | Page | What it does |
 |---|---|
+| Live activity (default) | Every request from every agent, updated live: who asked, what (path, command, URL, package…), the Policy Engine's rule and reason, the Governor's decision with its reasoning, signals and latency, and the outcome. Click a row for the four-step trace (agent → Policy Engine → Governor → outcome). Filters by text, decision and risk; pause/resume |
 | Overview | Live KPIs, decision and risk mix, Governor health, scheduler capacity, active Worlds |
 | Worlds | Filterable list; detail view with mission, quotas, capabilities (revoke), audit timeline, chain verification, session reconstruction, freeze / export & close / terminate |
 | Playground | Open a World as `operator:<name>` and call any capability with a schema-derived template; shows policy result, Governor decision, reason and output |
@@ -179,7 +180,7 @@ The admin API (`make_admin_handler`) accepts either a bearer admin token or an O
 
 The console page itself carries no data and is served without authentication;
 every API call uses the operator's token as a bearer header, kept only in the
-tab's `sessionStorage`. Responses carry a strict Content-Security-Policy
+tab's `sessionStorage`. The console is strictly black and white: status is shown by fill, outline and symbol (✓ allowed, ! needs attention, ✕ denied, ✕✕ critical), never by colour. Responses carry a strict Content-Security-Policy
 (no inline script, `connect-src 'self'`), `X-Frame-Options: DENY` and
 `nosniff`, and the console renders all data as text. Viewers can browse;
 the playground and World actions need the operator role; tenants, webhooks and
