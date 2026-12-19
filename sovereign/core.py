@@ -94,6 +94,11 @@ class Sovereign:
         self.egress: dict = {}
         self.executor.egress_env = lambda w: self.egress[w.world_id].env() if w.world_id in self.egress else {}
         self.scheduler = scheduler or WorldScheduler()
+        from .tenancy import TenantRegistry
+        from .webhooks import WebhookManager
+        self.tenants = TenantRegistry(self.data_dir / "tenants.json")
+        self.webhooks = WebhookManager(self.data_dir / "webhooks.json", self.audit)
+        self.webhooks.tenant_of = self.tenant_of_world
         self.scheduler.platform = self
         self.worlds.recover_interrupted(self.caps.destroy_for_world)
         # Sessions of still-active Worlds survive a restart (operator CLI, server restarts).
@@ -131,6 +136,14 @@ class Sovereign:
                                                                       "reason": "no World profile matches the mission; pass world_profile_hint"})
             raise ValueError(f"no World profile matches this mission; choose one of {sorted(self.policy.registry)}")
         quotas = dict(self.policy.registry[profile].quotas)
+        from .tenancy import TenantQuotaExceeded
+        try:
+            active = sum(1 for w in self.worlds.list() if w.r.get("tenant_id", "default") == tenant_id)
+            self.tenants.check_admission(tenant_id, active)
+        except (TenantQuotaExceeded, KeyError) as exc:
+            self.audit.emit(**base, event_type="resource_usage", capability="tenant.admit", policy_result="PROHIBITED",
+                            risk_level="LOW", contextual_information={"stage": "tenant_quota", "tenant_id": tenant_id, "reason": str(exc)})
+            raise
         try:
             resv = self.scheduler.admit(agent_id=agent_id, tenant_id=tenant_id, quotas=quotas, priority=priority, ticket=queue_ticket)
         except AdmissionDenied as exc:
@@ -213,6 +226,12 @@ class Sovereign:
                 world.r["frozen"] = True
                 world.save()
             self.backend.kill_all(world.world_id)
+
+    def tenant_of_world(self, world_id: str) -> str:
+        try:
+            return self.worlds.get(world_id).r.get("tenant_id", "default")
+        except Exception:
+            return "platform"
 
     def _start_egress(self, world):
         pol = self.policy.registry[world.profile_id]
