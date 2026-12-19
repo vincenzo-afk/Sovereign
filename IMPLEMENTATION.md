@@ -161,6 +161,30 @@ tokens see only their tenant's Worlds and audit streams.
 
 The admin API (`make_admin_handler`) accepts either a bearer admin token or an OIDC access token. Set `SOVEREIGN_OIDC_ISSUER`, `SOVEREIGN_OIDC_AUDIENCE` and `SOVEREIGN_OIDC_JWKS_URI`. The verifier accepts only RS256 JWTs whose `kid` matches a key in the JWKS. It rejects `alg: none`, HS256 and every other algorithm, checks `iss`, `aud`, `exp`, `nbf` and `iat` (60 s leeway), and fails closed on any error. The principal name is the `email` claim, else `sub`. The role claim must be `viewer`, `operator` or `admin`. Tenant scoping works the same as for tokens, so a tenant-scoped SSO viewer sees only that tenant's Worlds and gets 403 on `/admin/metrics`. Tokens are sent as `Authorization: Bearer <jwt>`.
 
+## Operator console
+
+`sovereign serve` hosts a web console at `http://127.0.0.1:8702/admin/console`
+(`sovereign/gateway/console/`: plain HTML/CSS/JS, no external dependencies).
+
+| Page | What it does |
+|---|---|
+| Overview | Live KPIs, decision and risk mix, Governor health, scheduler capacity, active Worlds |
+| Worlds | Filterable list; detail view with mission, quotas, capabilities (revoke), audit timeline, chain verification, session reconstruction, freeze / export & close / terminate |
+| Playground | Open a World as `operator:<name>` and call any capability with a schema-derived template; shows policy result, Governor decision, reason and output |
+| Audit | Search every stream by World, event type, risk, text and time; verify all hash chains |
+| Governor | Primary/fallback health and metrics; kill/revive (platform admins) |
+| Tenants & keys | Create tenants with quotas; mint agent API keys (shown once) and revoke them |
+| Webhooks | Subscribe endpoints to alert rules (signing secret shown once); delivery log |
+| Compliance | Report by tenant and period, downloadable as JSON or Markdown |
+
+The console page itself carries no data and is served without authentication;
+every API call uses the operator's token as a bearer header, kept only in the
+tab's `sessionStorage`. Responses carry a strict Content-Security-Policy
+(no inline script, `connect-src 'self'`), `X-Frame-Options: DENY` and
+`nosniff`, and the console renders all data as text. Viewers can browse;
+the playground and World actions need the operator role; tenants, webhooks and
+the Governor switch need admin. Tenant-scoped tokens see only their tenant.
+
 ## Known limitations
 
 See `THREAT-MODEL.md` §7. In short:
