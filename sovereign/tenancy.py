@@ -96,7 +96,7 @@ class AdminTokens:
     def revoke(self, token_id: str) -> bool:
         with self._lock:
             rec = self.data["tokens"].get(token_id)
-            if not rec:
+            if not rec or rec["revoked"]:
                 return False
             rec["revoked"] = True
             _save(self.path, self.data)
