@@ -101,6 +101,7 @@ def main(argv=None):
     sv = sub.add_parser("serve", help="run the MCP gateway (HTTP + WebSocket) and operator API")
     sv.add_argument("--host", default="127.0.0.1"); sv.add_argument("--http-port", type=int, default=8700)
     sv.add_argument("--ws-port", type=int, default=8701); sv.add_argument("--admin-port", type=int, default=8702)
+    sv.add_argument("--admin-host", default="127.0.0.1", help="operator API bind address; keep it private (default loopback)")
 
     t = sub.add_parser("tenants", help="tenants and tenant quotas").add_subparsers(dest="tcmd", required=True)
     tc = t.add_parser("create"); tc.add_argument("tenant"); tc.add_argument("--name"); tc.add_argument("--max-worlds", type=int)
@@ -190,10 +191,13 @@ def main(argv=None):
     if args.cmd == "serve":
         from .gateway import serve
         print(f"MCP JSON-RPC: http://{args.host}:{args.http_port}/mcp   ws://{args.host}:{args.ws_port}\n"
-              f"Operator console: http://127.0.0.1:{args.admin_port}/admin/console  (sign in with `sovereign keys admin-token`)\n"
+              f"Agent landing page: http://{args.host}:{args.http_port}/\n"
+              f"Operator console: http://{args.admin_host}:{args.admin_port}/admin/console  (sign in with `sovereign keys admin-token`)\n"
               f"Backend: {p.backend.name}   Governor: {p.governor.status()['primary']['name']}", flush=True)
         p.scheduler.start()
-        serve(p, args.host, args.http_port, args.ws_port, "127.0.0.1", args.admin_port)
+        if p.backend.name.startswith("local") and args.host not in ("127.0.0.1", "localhost", "::1"):
+            print("WARNING: the local backend has no isolation; never expose it beyond this machine.", flush=True)
+        serve(p, args.host, args.http_port, args.ws_port, args.admin_host, args.admin_port)
         return
     if args.cmd == "scheduler":
         return _out(p.scheduler.enforce() if args.scmd == "enforce" else p.scheduler.status())
