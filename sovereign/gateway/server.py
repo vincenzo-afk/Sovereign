@@ -18,6 +18,7 @@ requires the admin token and is never reachable with an agent key.
 from __future__ import annotations
 
 import asyncio
+import os
 import html
 import json
 import threading
@@ -33,6 +34,7 @@ from ..scheduler import AdmissionDenied
 from ..tenancy import AdminTokens, TenantQuotaExceeded, allows
 from .auth import KeyStore, admin_token
 from ..sso import OIDCVerifier
+from .mcp import MCP_METHODS
 from .ratelimit import RateLimited, RateLimiter
 
 MAX_BODY = 16 * 1024 * 1024
@@ -103,6 +105,47 @@ def activity(p, visible, *, since=None, world=None, limit=300, per_stream=3000) 
     return out
 
 
+def presence(p, gw, visible) -> dict:
+    """Who is inside right now, and who arrived or left recently."""
+    mcp_by_session = {}
+    for m in gw.mcp.presence():
+        mcp_by_session[m["world_id"]] = m
+    inside = []
+    for sid, s in list(p.sessions.items()):
+        if s["closed"] or not visible(s["world_id"]):
+            continue
+        try:
+            w = p.worlds.get(s["world_id"])
+        except Exception:
+            continue
+        evs = list(p.audit.events(s["world_id"]))[-400:]
+        reqs = [e for e in evs if (e.get("contextual_information") or {}).get("stage") == "completed"]
+        last = evs[-1] if evs else None
+        m = mcp_by_session.get(s["world_id"])
+        inside.append({"agent_id": s["agent_id"], "model": s.get("agent_model") or (m or {}).get("client"),
+                       "via": "mcp" if m else "api", "world_id": s["world_id"], "profile": w.profile_id, "tenant_id": s.get("tenant_id", "default"),
+                       "mission": w.r["mission"].get("description"), "entered_at": s.get("opened_at") or w.created_at,
+                       "last_activity": last["timestamp"] if last else None, "last_action": last.get("capability") if last else None,
+                       "requests": len(reqs), "denied": sum(1 for e in reqs if (e.get("contextual_information") or {}).get("decision") == "DENY"),
+                       "frozen": bool(w.r.get("frozen"))})
+    moves = []
+    for wid in p.audit.streams():
+        if wid == "platform" or not visible(wid):
+            continue
+        for e in list(p.audit.events(wid))[-400:]:
+            ci = e.get("contextual_information") or {}
+            if ci.get("stage") == "mission_accepted":
+                moves.append({"at": e["timestamp"], "move": "entered", "agent_id": e["agent_id"], "world_id": wid,
+                              "model": ci.get("agent_model"), "detail": (ci.get("mission") or {}).get("description")})
+            elif e["event_type"] == "session_termination":
+                moves.append({"at": e["timestamp"], "move": "left", "agent_id": e["agent_id"], "world_id": wid,
+                              "detail": ci.get("reason") or ci.get("termination_type") or ci.get("stage")})
+    moves.sort(key=lambda m: m["at"], reverse=True)
+    waiting = len(p.scheduler.queue)
+    return {"inside": sorted(inside, key=lambda x: x["entered_at"] or "", reverse=True), "moves": moves[:100],
+            "mcp_connections": len(gw.mcp.presence()), "queued": waiting}
+
+
 def _clip(obj, n=600):
     if isinstance(obj, str):
         return obj if len(obj) <= n else obj[:n] + f"... [{len(obj) - n} more chars]"
@@ -137,6 +180,8 @@ class Gateway:
         self.limiter = limiter or RateLimiter()
         self.max_sessions = max_sessions_per_agent
         self.oidc: OIDCVerifier | None = None  # set from SOVEREIGN_OIDC_* or by tests
+        from .mcp import McpService
+        self.mcp = McpService(self)
 
     def _auth_audit(self, agent_id, ok, transport, reason=""):
         self.p.audit.emit(world_id="platform", agent_id=agent_id or "anonymous", session_id="-", event_type="policy_decision",
@@ -254,24 +299,86 @@ def make_http_handler(gw: Gateway):
             self.end_headers()
             self.wfile.write(data)
 
+        def _origin_ok(self):
+            """MCP spec: validate Origin to stop DNS-rebinding attacks from browsers. Non-browser clients send none."""
+            origin = self.headers.get("Origin")
+            if not origin:
+                return True
+            allowed = [o.strip() for o in os.environ.get("SOVEREIGN_ALLOWED_ORIGINS", "").split(",") if o.strip()]
+            return origin in allowed
+
         def do_GET(self):
-            if self.path == "/healthz":
+            path = urlsplit(self.path).path
+            if path == "/healthz":
                 return self._send(200, {"ok": True, "governor": gw.p.governor.status()["primary"]})
+            if path in ("/", "/index.html"):
+                return self._send_raw(200, (CONSOLE_DIR / "landing.html").read_bytes(), "text/html; charset=utf-8")
+            if path == "/landing.css":
+                return self._send_raw(200, (CONSOLE_DIR / "landing.css").read_bytes(), "text/css; charset=utf-8")
+            if path == "/landing.js":
+                return self._send_raw(200, (CONSOLE_DIR / "landing.js").read_bytes(), "application/javascript; charset=utf-8")
+            if path == "/mcp":
+                self.send_response(405)
+                self.send_header("Allow", "POST, DELETE")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             self._send(404, {"error": "not found"})
 
+        def _send_raw(self, code, data, ctype):
+            self.send_response(code)
+            for k, v in SECURITY_HEADERS.items():
+                self.send_header(k, v)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def do_DELETE(self):
+            if urlsplit(self.path).path != "/mcp":
+                return self._send(404, {"error": "not found"})
+            if not self._origin_ok():
+                return self._send(403, {"error": "origin not allowed"})
+            agent = gw.authenticate(_bearer(self.headers), "mcp")
+            if not agent:
+                return self._send(401, {"error": "invalid API key"})
+            ok = gw.mcp.terminate(agent, self.headers.get("Mcp-Session-Id"))
+            self.send_response(204 if ok else 404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
         def do_POST(self):
-            if self.path != "/mcp":
+            if urlsplit(self.path).path != "/mcp":
                 return self._send(404, {"error": "not found"})
             n = int(self.headers.get("Content-Length") or 0)
             if n > MAX_BODY:
                 return self._send(413, Gateway._rpc_error(None, INVALID_REQUEST, "body too large"))
+            body = self.rfile.read(n)  # drain before any early reply so the client sees the status, not a reset
+            if not self._origin_ok():
+                return self._send(403, Gateway._rpc_error(None, INVALID_REQUEST, "origin not allowed"))
             agent = gw.authenticate(_bearer(self.headers), "http")
             if not agent:
                 return self._send(401, Gateway._rpc_error(None, UNAUTHORIZED, "invalid API key"))
             try:
-                msg = json.loads(self.rfile.read(n) or b"null")
+                msg = json.loads(body or b"null")
             except json.JSONDecodeError:
                 return self._send(400, Gateway._rpc_error(None, PARSE_ERROR, "parse error"))
+            if isinstance(msg, dict) and msg.get("jsonrpc") == "2.0" and msg.get("method") in MCP_METHODS:
+                try:
+                    code, body, headers = gw.mcp.handle(agent, msg, self.headers.get("Mcp-Session-Id"))
+                except RateLimited as exc:
+                    code, body, headers = 200, Gateway._rpc_error(msg.get("id"), RATE_LIMITED, str(exc), {"retry_after": round(exc.retry_after, 3)}), {}
+                self.send_response(code)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                data = json.dumps(body, default=str).encode() if body is not None else b""
+                if data:
+                    self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                if data:
+                    self.wfile.write(data)
+                return
             if isinstance(msg, list):
                 out = [r for r in (gw.dispatch(agent, m) for m in msg[:50]) if r is not None]
             else:
@@ -419,6 +526,8 @@ def make_admin_handler(gw: Gateway):
                 except ValueError:
                     limit = 300
                 return self._send(200, activity(p, lambda w: tenant_ok(pr, w), since=q.get("since"), world=world, limit=limit))
+            if u.path == "/admin/presence":
+                return self._send(200, presence(p, gw, lambda w: tenant_ok(pr, w)))
             if u.path == "/admin/tenants":
                 return self._send(200, [t for t in p.tenants.list() if pr["tenant"] in ("*", t["tenant_id"])])
             if u.path == "/admin/keys":
@@ -572,6 +681,7 @@ td,th{{border-bottom:1px solid #ddd;padding:6px 8px;text-align:left}}th{{backgro
 def serve(platform: Sovereign, host="127.0.0.1", http_port=8700, ws_port=8701, admin_host="127.0.0.1", admin_port=8702,
           block=True):
     gw = Gateway(platform)
+    gw.mcp.start()  # idle MCP visitors leave automatically (exporting their work)
     httpd = ThreadingHTTPServer((host, http_port), make_http_handler(gw))
     admind = ThreadingHTTPServer((admin_host, admin_port), make_admin_handler(gw))
     for srv in (httpd, admind):
