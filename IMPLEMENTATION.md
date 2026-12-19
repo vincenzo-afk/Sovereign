@@ -77,7 +77,7 @@ import `governor`, and a test enforces this.
 | 7 Multi-World scheduling | Done: admission, queue tickets, priority preemption with export, fair share, time limits | `tests/test_phase7_9_new.py` |
 | 8 Advanced Governor | Done: Groq Governor (strict JSON schema) over a rule floor; labeled evaluation corpus, A/B, decision replay | `tests/test_phase7_9_new.py`; `sovereign governor eval` |
 | 9 Hardening | Partly done: per-World egress gateway, seccomp + AppArmor profiles, red-team suite (one block per threat actor). Not done: Docker/nftables egress routing, independent review | `tests/test_phase9_redteam.py` |
-| 10 Enterprise | Done: tenants and tenant quotas, role-scoped admin tokens (viewer/operator/admin × tenant), signed webhooks with alert rules, compliance reports. Not done: SSO | `tests/test_phase10_enterprise.py` |
+| 10 Enterprise | Done: tenants and tenant quotas, role-scoped admin tokens (viewer/operator/admin × tenant), signed webhooks with alert rules, compliance reports, OIDC SSO for the operator API (RS256 only; `sovereign/sso.py`). | `tests/test_phase10_enterprise.py`, `tests/test_phase10_sso.py` |
 
 ## Configuration
 
@@ -99,6 +99,12 @@ import `governor`, and a test enforces this.
 | `SOVEREIGN_APPARMOR` | unset | AppArmor profile name, e.g. `sovereign-world` (see `deploy/apparmor/`) |
 | `SOVEREIGN_TERMINATION` | `freeze` | On a serious violation, `freeze` keeps the World for forensics; `destroy` removes it |
 | `SOVEREIGN_LOCAL_REAL_INSTALL` | unset | `1` lets the local backend really run pip/npm installs |
+| `SOVEREIGN_OIDC_ISSUER` | unset | Expected `iss` of operator JWTs; setting it enables OIDC SSO on the admin API |
+| `SOVEREIGN_OIDC_AUDIENCE` | unset | Expected `aud` (string or list member) |
+| `SOVEREIGN_OIDC_JWKS_URI` | unset | JWKS endpoint for RS256 keys (fetched, cached 5 min, refreshed once on an unknown `kid`) |
+| `SOVEREIGN_OIDC_ROLE_CLAIM` | `sovereign_role` | Claim holding `viewer`, `operator` or `admin` |
+| `SOVEREIGN_OIDC_TENANT_CLAIM` | `sovereign_tenant` | Claim holding the tenant id; a missing claim means `default` |
+| `SOVEREIGN_OIDC_ALLOW_GLOBAL` | unset | `1` lets a `*` tenant claim grant platform-wide scope; otherwise such tokens are rejected. The JWKS URI must be https; unknown key ids trigger at most one JWKS refetch per 30 s |
 
 To use the Groq Governor, run `pip install groq`, set `GROQ_API_KEY`, then
 `SOVEREIGN_GOVERNOR=groq` (or `process-groq` to run it in a killable worker
@@ -151,13 +157,17 @@ Webhook deliveries are JSON POSTs signed with
 `/admin/scheduler`, `/admin/whoami`, `POST /admin/webhooks`. Tenant-scoped
 tokens see only their tenant's Worlds and audit streams.
 
+### Operator SSO (OIDC)
+
+The admin API (`make_admin_handler`) accepts either a bearer admin token or an OIDC access token. Set `SOVEREIGN_OIDC_ISSUER`, `SOVEREIGN_OIDC_AUDIENCE` and `SOVEREIGN_OIDC_JWKS_URI`. The verifier accepts only RS256 JWTs whose `kid` matches a key in the JWKS. It rejects `alg: none`, HS256 and every other algorithm, checks `iss`, `aud`, `exp`, `nbf` and `iat` (60 s leeway), and fails closed on any error. The principal name is the `email` claim, else `sub`. The role claim must be `viewer`, `operator` or `admin`. Tenant scoping works the same as for tokens, so a tenant-scoped SSO viewer sees only that tenant's Worlds and gets 403 on `/admin/metrics`. Tokens are sent as `Authorization: Bearer <jwt>`.
+
 ## Known limitations
 
 See `THREAT-MODEL.md` §7. In short:
 
 - The local backend has no kernel isolation.
 - On the local backend, in-World processes reach the network only through the per-World egress proxy, and only if they honour `HTTP(S)_PROXY`. Docker Worlds have no network; routing them through the proxy is not implemented.
-- No SSO for operators: admin access is by role-scoped bearer token.
+- Operator SSO trusts whatever the configured identity provider asserts in the role and tenant claims. Access is not revoked until the token expires, so keep token lifetimes short.
 - Keys are stored as local files, not in a KMS.
 - Preview URLs are reachable only from the operator host.
 - No gRPC transport.
