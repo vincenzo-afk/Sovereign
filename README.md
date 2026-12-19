@@ -149,6 +149,13 @@ SOVEREIGN_BACKEND=local SOVEREIGN_ALLOW_INSECURE_LOCAL=1 python -m sovereign wor
 python -m pytest -q                # full test suite
 ```
 
+Run `sovereign serve` and open **http://127.0.0.1:8702/admin/console** for the
+operator console: live overview, Worlds with audit timelines and
+freeze/terminate controls, a playground for sending requests through the full
+policy → Governor → audit pipeline, audit search and hash-chain verification,
+Governor status, tenants and agent keys, webhooks, and compliance reports.
+Sign in with the token from `sovereign keys admin-token`.
+
 ## License
 
 The specification predates the reference implementation.
