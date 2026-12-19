@@ -29,12 +29,14 @@ from urllib.parse import parse_qs, urlsplit
 from .. import catalog
 from ..core import Sovereign
 from ..util import new_id
+from ..scheduler import AdmissionDenied
+from ..tenancy import AdminTokens, TenantQuotaExceeded, allows
 from .auth import KeyStore, admin_token
 from .ratelimit import RateLimited, RateLimiter
 
 MAX_BODY = 16 * 1024 * 1024
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
-UNAUTHORIZED, RATE_LIMITED, SESSION_LIMIT = -32001, -32029, -32002
+UNAUTHORIZED, RATE_LIMITED, SESSION_LIMIT, ADMISSION_QUEUED, TENANT_QUOTA = -32001, -32029, -32002, -32003, -32004
 
 
 class Gateway:
@@ -96,10 +98,18 @@ class Gateway:
                     raise _RpcError(INVALID_PARAMS, "unknown export id")
             try:
                 return self.p.open_session(agent_id, description=params.get("description", ""),
+                                           tenant_id=self.keys.tenant_of(agent_id),
+                                           priority=params.get("priority") if params.get("priority") in ("low", "normal") else "normal",
+                                           queue_ticket=params.get("queue_ticket"),
                                            expected_resources=params.get("expected_resources") or [],
                                            expected_outcome=params.get("expected_outcome") or "",
                                            world_profile_hint=params.get("world_profile_hint"), agent_model=params.get("agent_model"),
                                            import_package=str(pkg) if pkg else None, decryption_key=params.get("decryption_key"))
+            except AdmissionDenied as exc:
+                raise _RpcError(ADMISSION_QUEUED, str(exc), {"queue_position": exc.queue_position, "queue_ticket": exc.ticket,
+                                                             "estimated_wait_s": exc.estimated_wait_s, "retryable": True})
+            except TenantQuotaExceeded as exc:
+                raise _RpcError(TENANT_QUOTA, str(exc), {"retryable": True})
             except Exception as exc:
                 raise _RpcError(INVALID_PARAMS, f"{type(exc).__name__}: {exc}")
         if method == "session.close":
@@ -229,6 +239,11 @@ async def serve_ws(gw: Gateway, host: str, port: int, ready: threading.Event | N
 def make_admin_handler(gw: Gateway):
     p = gw.p
     token = admin_token(p.data_dir)
+    tokens = AdminTokens(p.data_dir / "keys" / "admin_tokens.json", legacy_token=token)
+    gw.admin_tokens = tokens
+
+    def tenant_ok(principal, world_id):
+        return allows(principal, "viewer", p.tenant_of_world(world_id))
 
     class Admin(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -236,7 +251,8 @@ def make_admin_handler(gw: Gateway):
 
         def _authed(self):
             q = parse_qs(urlsplit(self.path).query)
-            return _bearer(self.headers) == token or q.get("token", [None])[0] == token
+            self.principal = tokens.authenticate(_bearer(self.headers) or q.get("token", [None])[0])
+            return self.principal is not None
 
         def _send(self, code, obj, ctype="application/json"):
             data = obj.encode() if isinstance(obj, str) else json.dumps(obj, default=str).encode()
@@ -251,17 +267,36 @@ def make_admin_handler(gw: Gateway):
                 return self._send(401, {"error": "admin token required"})
             u = urlsplit(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items() if k != "token"}
+            pr = self.principal
             if u.path == "/admin/worlds":
-                return self._send(200, [{"world_id": w.world_id, "agent_id": w.agent_id, "profile": w.profile_id, "status": w.status,
+                return self._send(200, [{**w_, "tenant_id": p.tenant_of_world(w_["world_id"])} for w_ in [{"world_id": w.world_id, "agent_id": w.agent_id, "profile": w.profile_id, "status": w.status,
                                          "frozen": w.r.get("frozen"), "created_at": w.created_at, "counters": w.r["counters"]}
-                                        for w in p.worlds.list(include_destroyed=q.get("all") == "1")])
+                                        for w in p.worlds.list(include_destroyed=q.get("all") == "1")]
+                                        if tenant_ok(pr, w_["world_id"])])
             if u.path == "/admin/audit":
                 world = q.pop("world", None)
+                if world is None and pr["tenant"] != "*":
+                    return self._send(400, {"error": "tenant-scoped tokens must name a world"})
+                if world is not None and not tenant_ok(pr, world):
+                    return self._send(403, {"error": "forbidden for this tenant"})
                 return self._send(200, p.audit.search(world, **q)[-1000:])
             if u.path == "/admin/audit/verify":
-                return self._send(200, {w: p.audit.verify(w) for w in p.audit.streams()})
+                return self._send(200, {w: p.audit.verify(w) for w in p.audit.streams() if tenant_ok(pr, w)})
             if u.path == "/admin/reconstruct":
+                if not tenant_ok(pr, q["world"]):
+                    return self._send(403, {"error": "forbidden for this tenant"})
                 return self._send(200, p.audit.reconstruct(q["world"], q.get("session")))
+            if u.path == "/admin/compliance":
+                from ..compliance import report, to_markdown
+                t = None if pr["tenant"] == "*" else pr["tenant"]
+                r = report(p, tenant=q.get("tenant", t) if t is None else t, since=q.get("since"), until=q.get("until"))
+                return self._send(200, to_markdown(r), "text/markdown; charset=utf-8") if q.get("format") == "md" else self._send(200, r)
+            if u.path == "/admin/scheduler":
+                return self._send(200, p.scheduler.status() if pr["tenant"] == "*" else {"error": "platform-wide view requires '*' scope"})
+            if u.path == "/admin/whoami":
+                return self._send(200, pr)
+            if pr["tenant"] != "*" and u.path in ("/admin/metrics", "/", "/admin/dashboard"):
+                return self._send(403, {"error": "platform-wide view requires '*' scope"})
             if u.path == "/admin/metrics":
                 return self._send(200, metrics(p))
             if u.path in ("/", "/admin/dashboard"):
@@ -272,6 +307,11 @@ def make_admin_handler(gw: Gateway):
             if not self._authed():
                 return self._send(401, {"error": "admin token required"})
             parts = urlsplit(self.path).path.strip("/").split("/")
+            pr = self.principal
+            if parts[:2] == ["admin", "worlds"] and len(parts) == 4 and not allows(pr, "operator", p.tenant_of_world(parts[2])):
+                return self._send(403, {"error": "operator role for this tenant required"})
+            if parts[:2] in (["admin", "governor"], ["admin", "webhooks"]) and not allows(pr, "admin", "*"):
+                return self._send(403, {"error": "platform admin role required"})
             n = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
             try:
@@ -294,6 +334,10 @@ def make_admin_handler(gw: Gateway):
                 if parts == ["admin", "governor", "revive"]:
                     p.governor.revive()
                     return self._send(200, p.governor.status())
+                if parts == ["admin", "webhooks"]:
+                    return self._send(200, p.webhooks.subscribe(body["url"], events=body.get("events", []),
+                                                                 alerts=body.get("alerts", list(__import__("sovereign.webhooks", fromlist=["x"]).ALERT_RULES)),
+                                                                 tenant=body.get("tenant", "*")))
             except Exception as exc:
                 return self._send(400, {"error": f"{type(exc).__name__}: {exc}"})
             self._send(404, {"error": "not found"})
