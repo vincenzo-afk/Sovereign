@@ -190,7 +190,7 @@ def main(argv=None):
     if args.cmd == "serve":
         from .gateway import serve
         print(f"MCP JSON-RPC: http://{args.host}:{args.http_port}/mcp   ws://{args.host}:{args.ws_port}\n"
-              f"Operator API: http://127.0.0.1:{args.admin_port}/admin/dashboard  (admin token: `sovereign keys admin-token`)\n"
+              f"Operator console: http://127.0.0.1:{args.admin_port}/admin/console  (sign in with `sovereign keys admin-token`)\n"
               f"Backend: {p.backend.name}   Governor: {p.governor.status()['primary']['name']}", flush=True)
         p.scheduler.start()
         serve(p, args.host, args.http_port, args.ws_port, "127.0.0.1", args.admin_port)
