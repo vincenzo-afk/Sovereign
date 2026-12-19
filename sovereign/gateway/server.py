@@ -36,6 +36,30 @@ from ..sso import OIDCVerifier
 from .ratelimit import RateLimited, RateLimiter
 
 MAX_BODY = 16 * 1024 * 1024
+CONSOLE_DIR = Path(__file__).resolve().parent / "console"
+CONSOLE_FILES = {"/admin/console": ("index.html", "text/html; charset=utf-8"),
+                 "/admin/console/app.js": ("app.js", "text/javascript; charset=utf-8"),
+                 "/admin/console/app.css": ("app.css", "text/css; charset=utf-8")}
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
+                               "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+}
+
+
+def world_detail(p, w) -> dict:
+    """What an operator sees of one World. Credential references are omitted."""
+    caps = [{k: t.get(k) for k in ("capability_id", "capability_type", "state", "permissions", "created_at", "expires_at")}
+            for t in w.r["capabilities"].values()]
+    env = w.r["environment_metadata"]
+    return {"world_id": w.world_id, "agent_id": w.agent_id, "session_id": w.session_id, "tenant_id": w.r.get("tenant_id", "default"),
+            "profile": w.profile_id, "status": w.status, "frozen": w.r.get("frozen"), "created_at": w.created_at,
+            "mission": w.r["mission"], "counters": w.r["counters"], "quotas": env.get("quotas"), "backend": env.get("backend"),
+            "isolation_boundary": env.get("isolation_boundary"), "egress_proxy": env.get("egress_proxy"),
+            "capabilities": caps, "packages": w.r.get("packages"), "snapshots": len(w.r.get("snapshots") or []),
+            "recent_operations": (w.r.get("recent_operations") or [])[-25:],
+            "session_open": w.session_id in p.sessions and not p.sessions[w.session_id]["closed"]}
 PARSE_ERROR, INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32700, -32600, -32601, -32602
 UNAUTHORIZED, RATE_LIMITED, SESSION_LIMIT, ADMISSION_QUEUED, TENANT_QUOTA = -32001, -32029, -32002, -32003, -32004
 
@@ -262,17 +286,27 @@ def make_admin_handler(gw: Gateway):
             return self.principal is not None
 
         def _send(self, code, obj, ctype="application/json"):
-            data = obj.encode() if isinstance(obj, str) else json.dumps(obj, default=str).encode()
+            data = obj if isinstance(obj, bytes) else obj.encode() if isinstance(obj, str) else json.dumps(obj, default=str).encode()
             self.send_response(code)
+            for k, v in SECURITY_HEADERS.items():
+                self.send_header(k, v)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
 
         def do_GET(self):
+            u = urlsplit(self.path)
+            if u.path in CONSOLE_FILES:  # static console shell: carries no data, authenticates in the browser
+                name, ctype = CONSOLE_FILES[u.path]
+                return self._send(200, (CONSOLE_DIR / name).read_bytes(), ctype)
+            if u.path == "/":
+                self.send_response(302)
+                self.send_header("Location", "/admin/console")
+                self.end_headers()
+                return
             if not self._authed():
                 return self._send(401, {"error": "admin token required"})
-            u = urlsplit(self.path)
             q = {k: v[0] for k, v in parse_qs(u.query).items() if k != "token"}
             pr = self.principal
             if u.path == "/admin/worlds":
@@ -302,6 +336,29 @@ def make_admin_handler(gw: Gateway):
                 return self._send(200, p.scheduler.status() if pr["tenant"] == "*" else {"error": "platform-wide view requires '*' scope"})
             if u.path == "/admin/whoami":
                 return self._send(200, pr)
+            if u.path.startswith("/admin/worlds/") and u.path.count("/") == 3:
+                wid = u.path.rsplit("/", 1)[1]
+                try:
+                    w = p.worlds.get(wid)
+                except Exception:
+                    return self._send(404, {"error": "no such World"})
+                if not tenant_ok(pr, wid):
+                    return self._send(403, {"error": "forbidden for this tenant"})
+                return self._send(200, world_detail(p, w))
+            if u.path == "/admin/tenants":
+                return self._send(200, [t for t in p.tenants.list() if pr["tenant"] in ("*", t["tenant_id"])])
+            if u.path == "/admin/keys":
+                return self._send(200, [k for k in gw.keys.list() if pr["tenant"] in ("*", k.get("tenant_id", "default"))])
+            if u.path == "/admin/catalog":
+                return self._send(200, {"capabilities": {n: {"permission": c["permission"], "sensitive": c["sensitive"], "params": c["params"]}
+                                                         for n, c in catalog.CATALOG.items()},
+                                        "profiles": sorted(p.policy.registry)})
+            if u.path == "/admin/governor":
+                return self._send(200, p.governor.status())
+            if u.path == "/admin/webhooks":
+                if not allows(pr, "admin", "*"):
+                    return self._send(403, {"error": "platform admin role required"})
+                return self._send(200, {"subscriptions": p.webhooks.list(), "deliveries": p.webhooks.deliveries[-50:]})
             if pr["tenant"] != "*" and u.path in ("/admin/metrics", "/", "/admin/dashboard"):
                 return self._send(403, {"error": "platform-wide view requires '*' scope"})
             if u.path == "/admin/metrics":
@@ -315,13 +372,55 @@ def make_admin_handler(gw: Gateway):
                 return self._send(401, {"error": "admin token required"})
             parts = urlsplit(self.path).path.strip("/").split("/")
             pr = self.principal
-            if parts[:2] == ["admin", "worlds"] and len(parts) == 4 and not allows(pr, "operator", p.tenant_of_world(parts[2])):
+            if parts[:2] == ["admin", "worlds"] and len(parts) >= 4 and not allows(pr, "operator", p.tenant_of_world(parts[2])):
                 return self._send(403, {"error": "operator role for this tenant required"})
             if parts[:2] in (["admin", "governor"], ["admin", "webhooks"]) and not allows(pr, "admin", "*"):
                 return self._send(403, {"error": "platform admin role required"})
             n = int(self.headers.get("Content-Length") or 0)
+            if n > 1024 * 1024:
+                return self._send(413, {"error": "body too large"})
             body = json.loads(self.rfile.read(n) or b"{}") if n else {}
+            if not isinstance(body, dict):
+                return self._send(400, {"error": "JSON object expected"})
             try:
+                if parts == ["admin", "sessions"]:  # operator-opened World (console playground)
+                    tenant = body.get("tenant_id") or (pr["tenant"] if pr["tenant"] != "*" else "default")
+                    if not allows(pr, "operator", tenant):
+                        return self._send(403, {"error": "operator role for this tenant required"})
+                    agent = "operator:" + "".join(c for c in str(pr["name"]) if c.isalnum() or c in "-_.@")[:64]
+                    return self._send(200, p.open_session(agent, description=str(body.get("description", "")),
+                                                          world_profile_hint=body.get("profile"), tenant_id=tenant,
+                                                          priority=body.get("priority") if body.get("priority") in ("low", "normal", "high") else "normal"))
+                if parts[:2] == ["admin", "worlds"] and len(parts) == 4 and parts[3] in ("call", "close"):
+                    w = p.worlds.get(parts[2])
+                    if parts[3] == "close":
+                        return self._send(200, p.close_session(w.session_id, export=bool(body.get("export")),
+                                                               reason="operator_closed", actor="operator"))
+                    if not isinstance(body.get("params", {}), dict):
+                        return self._send(400, {"error": "params must be an object"})
+                    return self._send(200, p.call(w.session_id, str(body.get("capability", "")), body.get("params") or {}))
+                if parts == ["admin", "tenants"]:
+                    if not allows(pr, "admin", "*"):
+                        return self._send(403, {"error": "platform admin role required"})
+                    mx = body.get("max_active_worlds")
+                    return self._send(200, p.tenants.create(str(body["tenant_id"]), body.get("name"), int(mx) if mx not in (None, "") else None))
+                if parts == ["admin", "keys"]:
+                    tenant = str(body.get("tenant_id") or "default")
+                    if not allows(pr, "admin", tenant):
+                        return self._send(403, {"error": "admin role for this tenant required"})
+                    p.tenants.get(tenant)
+                    agent = str(body.get("agent_id", "")).strip()
+                    if not agent or len(agent) > 128:
+                        return self._send(400, {"error": "agent_id required"})
+                    return self._send(200, {"agent_id": agent, "tenant_id": tenant, "api_key": gw.keys.create(agent, tenant_id=tenant),
+                                            "note": "shown once; store it now"})
+                if parts == ["admin", "keys", "revoke"]:
+                    agent = str(body.get("agent_id", ""))
+                    if not allows(pr, "admin", gw.keys.tenant_of(agent)):
+                        return self._send(403, {"error": "admin role for this tenant required"})
+                    return self._send(200, {"revoked": gw.keys.revoke(agent_id=agent)})
+                if parts[:2] == ["admin", "webhooks"] and len(parts) == 4 and parts[3] == "delete":
+                    return self._send(200, {"removed": p.webhooks.unsubscribe(parts[2])})
                 if parts[:2] == ["admin", "worlds"] and len(parts) == 4:
                     wid, action = parts[2], parts[3]
                     if action == "freeze":
