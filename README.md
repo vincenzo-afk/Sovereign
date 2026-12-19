@@ -156,6 +156,24 @@ policy → Governor → audit pipeline, audit search and hash-chain verification
 Governor status, tenants and agent keys, webhooks, and compliance reports.
 Sign in with the token from `sovereign keys admin-token`.
 
+## A live server for hosted AI models
+
+SOVEREIGN speaks the Model Context Protocol (Streamable HTTP) at **`/mcp`** on the
+agent port, so hosted models such as Claude, ChatGPT or any MCP client can connect
+with an API key (`Authorization: Bearer sk_sov_…`):
+
+1. **Enter:** `sovereign_enter` with a mission (and a `profile` if none matches automatically).
+2. **Work:** each capability is a tool (`files_write`, `packages_request`, …) and runs through policy, the Governor and audit.
+3. **Leave:** `sovereign_leave` (`export: true` keeps the work). `DELETE /mcp` or going idle also removes the visitor.
+
+The agent port's `/` serves a public, black-and-white page explaining how to
+connect; it shows no data. In the console, **Agents inside** shows who is in a
+World right now and logs every arrival and departure.
+
+To host it on a Linux server with automatic HTTPS, use `Dockerfile`,
+`docker-compose.yml` and `deploy/Caddyfile`; see [docs/HOSTING.md](docs/HOSTING.md).
+Never expose the `local` backend: it has no isolation.
+
 ## License
 
 The specification predates the reference implementation.

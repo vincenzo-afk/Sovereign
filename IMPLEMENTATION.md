@@ -186,6 +186,30 @@ tab's `sessionStorage`. The console is strictly black and white: status is shown
 the playground and World actions need the operator role; tenants, webhooks and
 the Governor switch need admin. Tenant-scoped tokens see only their tenant.
 
+## Live MCP server for hosted models
+
+`sovereign/gateway/mcp.py` implements MCP Streamable HTTP on `POST /mcp`. It supports protocol versions 2025-06-18, 2025-03-26 and 2024-11-05.
+
+- **Session lifecycle.**
+  - `initialize` returns an `Mcp-Session-Id` header. The session is bound to the API key that opened it.
+  - `notifications/*` return 202.
+  - `DELETE /mcp` ends the session: the visitor leaves without exporting.
+  - `GET /mcp` returns 405.
+- **Methods.** `ping`, `tools/list` and `tools/call` are supported. `resources/list` and `prompts/list` return empty lists.
+- **Tools.**
+  - `sovereign_enter` opens a session and World. The client's `clientInfo` is recorded as the agent model.
+  - `sovereign_leave` closes the World, with optional export.
+  - `sovereign_status` reports the session.
+  - Every catalog capability is exposed as one tool (dots become underscores), annotated with read-only, destructive and open-world hints.
+- **Pipeline.** Each tool call goes through the same `Sovereign.handle` pipeline as JSON-RPC (`transport="mcp"`), including rate limits. Denials come back as `isError` results that carry the decision, reason and risk.
+- **Idle visitors.** A reaper thread exports and removes visitors idle longer than `SOVEREIGN_MCP_IDLE_SECONDS` (default 1800). The audit records this as reason `visitor_idle_timeout`.
+- **Origin.** A browser `Origin` must be listed in `SOVEREIGN_ALLOWED_ORIGINS`. Clients that send no Origin are allowed.
+- **Coexistence.** The legacy JSON-RPC methods keep working on the same path.
+
+The agent port's `/` serves a static landing page (`console/landing.*`, same CSP, no data). `/admin/presence` drives the console's **Agents inside** view.
+
+Hosting: `Dockerfile`, `docker-compose.yml` and `deploy/Caddyfile`, documented in `docs/HOSTING.md`. These are untested here (no Docker host). `sovereign serve --admin-host` sets the operator bind address.
+
 ## Known limitations
 
 See `THREAT-MODEL.md` §7. In short:

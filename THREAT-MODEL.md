@@ -57,6 +57,8 @@ test.
 | Poisoned / tampered export packages | 10 | SHA-256 checksums + HMAC signature; format-version check; safe extraction; imported content scanned and flagged; dependencies reinstalled through the full pipeline | `workspace.py`, `core.py` |
 | Preview URL abuse | 10 | Token-protected proxy, request log, torn down on release | `capabilities.py` |
 | API key theft / brute force | 1,10 | Hashed keys, rotation with a grace period, revocation, every auth attempt audited, rate limits, session caps | `gateway/` |
+| Hosted MCP visitors (remote models) | 1,10 | API key required on every request. MCP sessions are bound to the key that opened them, so another key gets 404. Visitors reach only catalog tools; there is no generic shell. Every call runs the full pipeline. Idle visitors are exported and removed. The admin API is never routed publicly (Caddy forwards only `/`, `/landing.*`, `/healthz` and `/mcp`). | `gateway/mcp.py`, `deploy/Caddyfile` |
+| DNS rebinding against the MCP endpoint | 10 | A browser `Origin` must be allowlisted (`SOVEREIGN_ALLOWED_ORIGINS`); otherwise the request gets 403 | `gateway/server.py` |
 
 ## 4. Failure modes, each with a fail-closed response
 
@@ -105,3 +107,4 @@ test.
 - A deny-by-default seccomp profile (`specs/policies/seccomp-world.json`) and an AppArmor profile (`deploy/apparmor/sovereign-world`) ship, but neither has been run against Docker in the development environment.
 - The Groq Governor has been measured live only on the 29-case corpus, which was written alongside the rule Governor and is not an independent benchmark. A larger, independently labeled corpus is needed.
 - An automated red-team suite (`tests/test_phase9_redteam.py`) covers all twelve actors, but independent expert review and human red-teaming have not happened yet.
+- The hosted deployment mounts the Docker socket into the platform container, which amounts to root on the host. Use a dedicated machine, or run the platform on the host under systemd (`docs/HOSTING.md`). The kit has not been tested on a real Docker host yet.
