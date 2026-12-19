@@ -21,3 +21,6 @@ include = ["sovereign*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.setuptools.package-data]
+"sovereign.gateway" = ["console/*"]
