@@ -74,7 +74,10 @@ import `governor`, and a test enforces this.
 | 5 Capability Manager | Done: database, cache, preview URL, email, browser (needs playwright); GPU always unavailable | "I need a database" → working DB → clean revoke: `tests/test_phase5_capabilities.py` |
 | 6 Audit & Observability | Done: 14-field events, search, reconstruction, tamper evidence, replicas, dashboard, metrics | `tests/test_phase6_audit.py` |
 | 7 Export/import, snapshots | Done | `tests/test_phase7_export_import.py` |
-| 7 Multi-World scheduling, 8-10 | Not started | n/a |
+| 7 Multi-World scheduling | Done: admission, queue tickets, priority preemption with export, fair share, time limits | `tests/test_phase7_9_new.py` |
+| 8 Advanced Governor | Done: Groq Governor (strict JSON schema) over a rule floor; labeled evaluation corpus, A/B, decision replay | `tests/test_phase7_9_new.py`; `sovereign governor eval` |
+| 9 Hardening | Partly done: per-World egress gateway, seccomp + AppArmor profiles, red-team suite (one block per threat actor). Not done: Docker/nftables egress routing, independent review | `tests/test_phase9_redteam.py` |
+| 10 Enterprise | Done: tenants and tenant quotas, role-scoped admin tokens (viewer/operator/admin × tenant), signed webhooks with alert rules, compliance reports. Not done: SSO | `tests/test_phase10_enterprise.py` |
 
 ## Configuration
 
@@ -114,12 +117,33 @@ labeled corpus, A/B, decision replay), the per-World egress gateway
 seccomp and AppArmor profiles have not been run against Docker in this
 environment.
 
+## Operator commands (Phases 7-10)
+
+```
+sovereign tenants create acme --max-worlds 5        # tenant with an active-World quota
+sovereign keys create agent-1 --tenant acme          # agent key bound to that tenant
+sovereign admin-tokens create alice --role operator --tenant acme
+sovereign scheduler status                           # capacity, queue, allocations
+sovereign governor eval --kind groq                  # score a Governor on the labeled corpus
+sovereign governor ab rules groq:openai/gpt-oss-20b  # A/B two Governors
+sovereign governor replay <world> <request_id> --params '{"path": "/etc/x"}'
+sovereign webhooks add https://hooks.example.com/sov --alerts critical_risk session_terminated
+sovereign compliance --tenant acme --format md
+```
+
+Webhook deliveries are JSON POSTs signed with
+`X-Sovereign-Signature: sha256=HMAC(secret, timestamp + "." + body)` and
+`X-Sovereign-Timestamp`. Admin API additions: `/admin/compliance`,
+`/admin/scheduler`, `/admin/whoami`, `POST /admin/webhooks`. Tenant-scoped
+tokens see only their tenant's Worlds and audit streams.
+
 ## Known limitations
 
 See `THREAT-MODEL.md` §7. In short:
 
 - The local backend has no kernel isolation.
-- In-World processes have no network. `network.http_request` is the only egress path until the Phase 9 network gateway exists.
+- On the local backend, in-World processes reach the network only through the per-World egress proxy, and only if they honour `HTTP(S)_PROXY`. Docker Worlds have no network; routing them through the proxy is not implemented.
+- No SSO for operators: admin access is by role-scoped bearer token.
 - Keys are stored as local files, not in a KMS.
 - Preview URLs are reachable only from the operator host.
 - No gRPC transport.
