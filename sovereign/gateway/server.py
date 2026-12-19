@@ -32,6 +32,7 @@ from ..util import new_id
 from ..scheduler import AdmissionDenied
 from ..tenancy import AdminTokens, TenantQuotaExceeded, allows
 from .auth import KeyStore, admin_token
+from ..sso import OIDCVerifier
 from .ratelimit import RateLimited, RateLimiter
 
 MAX_BODY = 16 * 1024 * 1024
@@ -46,6 +47,7 @@ class Gateway:
         self.keys = keys or KeyStore(platform.data_dir / "keys" / "agents.json")
         self.limiter = limiter or RateLimiter()
         self.max_sessions = max_sessions_per_agent
+        self.oidc: OIDCVerifier | None = None  # set from SOVEREIGN_OIDC_* or by tests
 
     def _auth_audit(self, agent_id, ok, transport, reason=""):
         self.p.audit.emit(world_id="platform", agent_id=agent_id or "anonymous", session_id="-", event_type="policy_decision",
@@ -241,6 +243,8 @@ def make_admin_handler(gw: Gateway):
     token = admin_token(p.data_dir)
     tokens = AdminTokens(p.data_dir / "keys" / "admin_tokens.json", legacy_token=token)
     gw.admin_tokens = tokens
+    if gw.oidc is None:
+        gw.oidc = OIDCVerifier.from_env()
 
     def tenant_ok(principal, world_id):
         return allows(principal, "viewer", p.tenant_of_world(world_id))
@@ -251,7 +255,10 @@ def make_admin_handler(gw: Gateway):
 
         def _authed(self):
             q = parse_qs(urlsplit(self.path).query)
-            self.principal = tokens.authenticate(_bearer(self.headers) or q.get("token", [None])[0])
+            tok = _bearer(self.headers) or q.get("token", [None])[0]
+            self.principal = tokens.authenticate(tok)
+            if self.principal is None and gw.oidc is not None:  # read at request time
+                self.principal = gw.oidc.verify(tok)
             return self.principal is not None
 
         def _send(self, code, obj, ctype="application/json"):
