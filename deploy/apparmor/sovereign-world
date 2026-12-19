@@ -1,0 +1,43 @@
+# AppArmor profile for SOVEREIGN World containers.
+# Install: sudo apparmor_parser -r -W deploy/apparmor/sovereign-world ; then SOVEREIGN_APPARMOR=sovereign-world
+#include <tunables/global>
+
+profile sovereign-world flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  network inet stream,
+  network inet6 stream,
+  network inet dgram,
+  network inet6 dgram,
+  network unix,
+  deny network raw,
+  deny network packet,
+
+  file,
+  /workspace/** rwlk,
+  /tmp/** rwlk,
+  deny /proc/sys/** w,
+  deny /proc/sysrq-trigger rwklx,
+  deny /proc/kcore rwklx,
+  deny /proc/*/mem rw,
+  deny /sys/** w,
+  deny /sys/firmware/** r,
+  deny /etc/** w,
+  deny /root/** rwklx,
+  deny /home/** rwklx,
+  deny /var/run/docker.sock rw,
+  deny /run/docker.sock rw,
+
+  deny mount,
+  deny umount,
+  deny pivot_root,
+  deny ptrace,
+  deny capability sys_admin,
+  deny capability sys_module,
+  deny capability sys_ptrace,
+  deny capability net_raw,
+  deny capability setuid,
+  deny capability setgid,
+
+  signal (send,receive) peer=sovereign-world,
+}
