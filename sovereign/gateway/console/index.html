@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SOVEREIGN Console</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%223%22 y=%223%22 width=%2210%22 height=%2210%22 rx=%221.5%22 transform=%22rotate(45 8 8)%22 fill=%22none%22 stroke=%22%235fb3ff%22 stroke-width=%222%22/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/admin/console/app.css">
+<script src="/admin/console/app.js" defer></script>
+</head>
+<body>
+<div id="login" class="login" hidden>
+  <form id="login-form" class="login-card" autocomplete="off">
+    <div class="brand big"><span class="mark" aria-hidden="true"></span>SOVEREIGN</div>
+    <p class="muted">Operator console. Sign in with an admin token (<code>sovereign keys admin-token</code> or
+      <code>sovereign admin-tokens create</code>) or an SSO token from your identity provider.</p>
+    <label for="token">Token</label>
+    <input id="token" type="password" spellcheck="false" required placeholder="adm_… / legacy token / OIDC JWT">
+    <button type="submit" class="primary">Sign in</button>
+    <p id="login-error" class="error" role="alert"></p>
+    <p class="muted small">The token is kept only in this browser tab's session storage and is sent as a bearer header.</p>
+  </form>
+</div>
+
+<div id="app" class="app" hidden>
+  <aside class="side">
+    <div class="brand"><span class="mark" aria-hidden="true"></span>SOVEREIGN</div>
+    <nav id="nav" aria-label="Sections">
+      <a href="#/overview" data-r="overview">Overview</a>
+      <a href="#/worlds" data-r="worlds">Worlds</a>
+      <a href="#/playground" data-r="playground">Playground</a>
+      <a href="#/audit" data-r="audit">Audit</a>
+      <a href="#/governor" data-r="governor">Governor</a>
+      <a href="#/tenants" data-r="tenants">Tenants &amp; keys</a>
+      <a href="#/webhooks" data-r="webhooks">Webhooks</a>
+      <a href="#/compliance" data-r="compliance">Compliance</a>
+    </nav>
+    <div class="who" id="who"></div>
+    <button id="logout" class="ghost small">Sign out</button>
+  </aside>
+  <main>
+    <header class="top">
+      <h1 id="title">Overview</h1>
+      <div class="top-right"><span id="live" class="pill">live</span><button id="refresh" class="ghost small">Refresh</button></div>
+    </header>
+    <div id="banner"></div>
+    <section id="view" aria-live="polite"></section>
+  </main>
+</div>
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>
