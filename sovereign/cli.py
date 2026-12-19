@@ -22,6 +22,16 @@ def _platform(args):
     return Sovereign(args.data)
 
 
+def _gov(kind):
+    from .governor import RuleGovernor
+    if kind in (None, "rules"):
+        return RuleGovernor()
+    if kind == "groq" or kind.startswith("groq:"):
+        from .governor.groq_gov import GroqGovernor
+        return GroqGovernor(model=kind.split(":", 1)[1] if ":" in kind else None)
+    raise SystemExit(f"unknown governor kind {kind!r} (rules | groq | groq:<model>)")
+
+
 def _out(obj):
     print(json.dumps(obj, indent=2, default=str))
 
@@ -34,6 +44,11 @@ def _session_for(p, world_id):
 
 
 def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):  # Windows consoles default to cp1252
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
     ap = argparse.ArgumentParser(prog="sovereign", description="SOVEREIGN operator CLI")
     ap.add_argument("--data", default=os.environ.get("SOVEREIGN_DATA", "./sovereign-data"), help="platform data directory")
     ap.add_argument("--backend", choices=["docker", "podman", "local"], help="isolation backend (default: $SOVEREIGN_BACKEND or docker)")
@@ -48,6 +63,8 @@ def main(argv=None):
     c.add_argument("--resources", nargs="*", default=[])
     c.add_argument("--outcome", default="")
     c.add_argument("--agent", default="operator")
+    c.add_argument("--tenant", default="default")
+    c.add_argument("--priority", choices=["low", "normal", "high", "critical"], default="normal")
     w.add_parser("list").add_argument("--all", action="store_true")
     s = w.add_parser("status"); s.add_argument("world")
     r = w.add_parser("run", help="world.process.run")
@@ -71,7 +88,7 @@ def main(argv=None):
     rc = a.add_parser("reconstruct"); rc.add_argument("world"); rc.add_argument("--session")
 
     k = sub.add_parser("keys", help="agent API keys").add_subparsers(dest="kcmd", required=True)
-    k.add_parser("create").add_argument("agent")
+    kc = k.add_parser("create"); kc.add_argument("agent"); kc.add_argument("--tenant", default="default")
     k.add_parser("rotate").add_argument("agent")
     k.add_parser("revoke").add_argument("agent")
     k.add_parser("list")
@@ -85,7 +102,65 @@ def main(argv=None):
     sv.add_argument("--host", default="127.0.0.1"); sv.add_argument("--http-port", type=int, default=8700)
     sv.add_argument("--ws-port", type=int, default=8701); sv.add_argument("--admin-port", type=int, default=8702)
 
+    t = sub.add_parser("tenants", help="tenants and tenant quotas").add_subparsers(dest="tcmd", required=True)
+    tc = t.add_parser("create"); tc.add_argument("tenant"); tc.add_argument("--name"); tc.add_argument("--max-worlds", type=int)
+    tq = t.add_parser("quota"); tq.add_argument("tenant"); tq.add_argument("--max-worlds", type=int)
+    t.add_parser("list")
+
+    at = sub.add_parser("admin-tokens", help="role-scoped operator tokens").add_subparsers(dest="acmd", required=True)
+    ac = at.add_parser("create"); ac.add_argument("name"); ac.add_argument("--role", choices=["viewer", "operator", "admin"], required=True)
+    ac.add_argument("--tenant", default="*")
+    at.add_parser("revoke").add_argument("token_id")
+    at.add_parser("list")
+
+    sch = sub.add_parser("scheduler", help="World scheduler").add_subparsers(dest="scmd", required=True)
+    sch.add_parser("status"); sch.add_parser("enforce")
+
+    gv = sub.add_parser("governor", help="Governor evaluation (Phase 8)").add_subparsers(dest="gcmd", required=True)
+    ge = gv.add_parser("eval"); ge.add_argument("--kind", default="rules", help="rules | groq")
+    gab = gv.add_parser("ab"); gab.add_argument("a"); gab.add_argument("b")
+    grp = gv.add_parser("replay"); grp.add_argument("world"); grp.add_argument("request_id"); grp.add_argument("--kind")
+    grp.add_argument("--params", default="{}", help="JSON overrides for a what-if replay")
+
+    wh = sub.add_parser("webhooks", help="webhook subscriptions and alerts").add_subparsers(dest="wcmd", required=True)
+    ws_ = wh.add_parser("add"); ws_.add_argument("url"); ws_.add_argument("--events", nargs="*", default=[])
+    ws_.add_argument("--alerts", nargs="*"); ws_.add_argument("--tenant", default="*")
+    wh.add_parser("remove").add_argument("subscription_id")
+    wh.add_parser("list")
+
+    cr = sub.add_parser("compliance", help="compliance report")
+    cr.add_argument("--tenant"); cr.add_argument("--since"); cr.add_argument("--until")
+    cr.add_argument("--format", choices=["json", "md"], default="md")
+
     args = ap.parse_args(argv)
+
+    if args.cmd == "governor" and args.gcmd in ("eval", "ab"):
+        from .governor.evaluation import ab_test, evaluate
+        mk = lambda kind: _gov(kind)
+        if args.gcmd == "eval":
+            r = evaluate(mk(args.kind)); r.pop("rows")
+            return _out(r)
+        return _out(ab_test(mk(args.a), mk(args.b)))
+    if args.cmd == "admin-tokens":
+        from pathlib import Path
+        from .gateway.auth import admin_token
+        from .tenancy import AdminTokens
+        tk = AdminTokens(Path(args.data) / "keys" / "admin_tokens.json", legacy_token=admin_token(Path(args.data)))
+        if args.acmd == "create":
+            return print(tk.create(args.name, args.role, args.tenant))
+        if args.acmd == "revoke":
+            return print("revoked" if tk.revoke(args.token_id) else "no such token")
+        return _out(tk.list())
+    if args.cmd == "tenants":
+        from pathlib import Path
+        from .tenancy import TenantRegistry
+        tr = TenantRegistry(Path(args.data) / "tenants.json")
+        if args.tcmd == "create":
+            return _out(tr.create(args.tenant, args.name, args.max_worlds))
+        if args.tcmd == "quota":
+            tr.set_quota(args.tenant, args.max_worlds)
+            return _out(tr.get(args.tenant))
+        return _out(tr.list())
 
     if args.cmd == "policy":
         from .policy import PolicyEngine, PolicyRequest, load_registry
@@ -102,7 +177,7 @@ def main(argv=None):
         from pathlib import Path
         ks = KeyStore(Path(args.data) / "keys" / "agents.json")
         if args.kcmd == "create":
-            return print(ks.create(args.agent))
+            return print(ks.create(args.agent, tenant_id=args.tenant))
         if args.kcmd == "rotate":
             return print(ks.rotate(args.agent))
         if args.kcmd == "revoke":
@@ -117,8 +192,27 @@ def main(argv=None):
         print(f"MCP JSON-RPC: http://{args.host}:{args.http_port}/mcp   ws://{args.host}:{args.ws_port}\n"
               f"Operator API: http://127.0.0.1:{args.admin_port}/admin/dashboard  (admin token: `sovereign keys admin-token`)\n"
               f"Backend: {p.backend.name}   Governor: {p.governor.status()['primary']['name']}", flush=True)
+        p.scheduler.start()
         serve(p, args.host, args.http_port, args.ws_port, "127.0.0.1", args.admin_port)
         return
+    if args.cmd == "scheduler":
+        return _out(p.scheduler.enforce() if args.scmd == "enforce" else p.scheduler.status())
+    if args.cmd == "governor":
+        from .governor.evaluation import replay
+        return _out(replay(p, args.world, args.request_id, governor=_gov(args.kind) if args.kind else None,
+                           param_overrides=json.loads(args.params)))
+    if args.cmd == "webhooks":
+        if args.wcmd == "add":
+            from .webhooks import ALERT_RULES
+            return _out(p.webhooks.subscribe(args.url, events=args.events,
+                                             alerts=args.alerts if args.alerts is not None else list(ALERT_RULES), tenant=args.tenant))
+        if args.wcmd == "remove":
+            return print("removed" if p.webhooks.unsubscribe(args.subscription_id) else "no such subscription")
+        return _out(p.webhooks.list())
+    if args.cmd == "compliance":
+        from .compliance import report, to_markdown
+        r = report(p, tenant=args.tenant, since=args.since, until=args.until)
+        return print(to_markdown(r)) if args.format == "md" else _out(r)
     if args.cmd == "audit":
         if args.acmd == "search":
             filters = {k: getattr(args, k) for k in ("event_type", "risk_level", "policy_result", "request_id", "text", "since") if getattr(args, k)}
@@ -132,7 +226,8 @@ def main(argv=None):
     wc = args.wcmd
     if wc == "create":
         return _out(p.open_session(args.agent, description=args.mission, expected_resources=args.resources,
-                                   expected_outcome=args.outcome, world_profile_hint=args.profile))
+                                   expected_outcome=args.outcome, world_profile_hint=args.profile,
+                                   tenant_id=args.tenant, priority=args.priority))
     if wc == "list":
         return _out([{"world_id": x.world_id, "agent": x.agent_id, "profile": x.profile_id, "status": x.status, "frozen": x.r.get("frozen"),
                       "created_at": x.created_at} for x in p.worlds.list(include_destroyed=args.all)])
