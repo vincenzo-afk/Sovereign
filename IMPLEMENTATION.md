@@ -1,0 +1,126 @@
+# SOVEREIGN reference implementation
+
+A Python implementation of the specification, covering roadmap **Phases 0-6**
+plus the snapshot/export/import part of **Phase 7**. It loads `specs/schemas/`
+and `specs/policies/` directly as its contracts.
+
+## Quick start
+
+```bash
+pip install -e ".[dev]"                 # add [llm] for the Groq Governor
+
+# Real isolation (Linux + Docker or Podman):
+docker build -f Dockerfile.world -t sovereign-world:latest .
+sovereign world create --mission "Build a React todo app" --profile react-development
+
+# Development without a container runtime (NO kernel isolation):
+sovereign --backend local --insecure-local world create --mission "Generate a PDF report" --profile document-generation
+sovereign --backend local --insecure-local world call <world_id> files.write '{"path":"/workspace/a.py","content":"print(1)"}'
+sovereign --backend local --insecure-local world run <world_id> python /workspace/a.py
+sovereign audit verify
+sovereign audit reconstruct <world_id>
+
+# Serve agents over MCP (JSON-RPC 2.0 over HTTP and WebSocket) plus the operator API:
+sovereign keys create my-agent          # prints the API key once
+sovereign --backend local --insecure-local serve
+#   agents:    POST http://127.0.0.1:8700/mcp   ws://127.0.0.1:8701
+#   operators: http://127.0.0.1:8702/admin/dashboard?token=$(sovereign keys admin-token)
+
+python -m pytest                        # 155 tests; the Docker escape test runs only on Linux with Docker
+```
+
+Agent SDK:
+
+```python
+from sovereign.client import SovereignClient
+c = SovereignClient("http://127.0.0.1:8700/mcp", api_key)
+c.open("Build a React todo app with a database", world_profile_hint="react-development")
+db = c.capability.request(type="database")["result"]["capability_id"]
+c.database.query(capability_id=db, sql="CREATE TABLE todo (id INTEGER PRIMARY KEY, title TEXT)")
+c.packages.request(name="lodash", version_spec="^4.17.0")
+c.close(export=True)
+```
+
+## Where each component lives
+
+| Spec component | Module |
+|---|---|
+| MCP transport, auth, rate limits, sessions, operator API, dashboard | `sovereign/gateway/` |
+| Capability catalog: exact method names and typed params; no shell capability | `sovereign/catalog.py` |
+| Nine-step pipeline, Decision invariant, session/World lifecycle, human override | `sovereign/core.py` |
+| Deterministic Policy Engine: compiler, evaluator, fail-closed wrapper | `sovereign/policy/engine.py` |
+| Governor: rule-based, Groq, out-of-process worker, supervisor/fallback chain | `sovereign/governor/` |
+| Deterministic Executor and DNS-pinned egress gateway | `sovereign/executor.py` |
+| Isolated World: Docker backend, dev backend, path jail | `sovereign/world/backends.py` |
+| World lifecycle and WorldState | `sovereign/world/manager.py` |
+| Capability Manager: eight-state lifecycle and providers | `sovereign/capabilities.py` |
+| Secret Manager | `sovereign/secrets_manager.py` |
+| Audit log: HMAC hash chain, replicas, search, reconstruction | `sovereign/audit.py` |
+| Snapshots, export/import, handoff manifest | `sovereign/workspace.py` |
+| Threat model (Phase 0) | `THREAT-MODEL.md` |
+
+The deterministic layers (`policy`, `world`, `audit`, `executor`) never
+import `governor`, and a test enforces this.
+
+## Phase status
+
+| Phase | Status | Exit criterion and test |
+|---|---|---|
+| 0 Threat model | Draft written; **expert review still pending** | `THREAT-MODEL.md` |
+| 1 Minimal World | Done | create/run/destroy plus escape attempts: `tests/test_phase1_world.py` |
+| 2 MCP Gateway | Done (HTTP + WebSocket; no gRPC) | `tests/test_phase2_gateway.py` |
+| 3 Policy Engine | Done | zero-AI suite and fail-closed under crash/timeout/garbage: `tests/test_phase3_policy_engine.py` |
+| 4 Basic Governor | Done | **Governor OS process killed mid-session; World stays safe**: `test_kill_governor_process_mid_session` |
+| 5 Capability Manager | Done: database, cache, preview URL, email, browser (needs playwright); GPU always unavailable | "I need a database" → working DB → clean revoke: `tests/test_phase5_capabilities.py` |
+| 6 Audit & Observability | Done: 14-field events, search, reconstruction, tamper evidence, replicas, dashboard, metrics | `tests/test_phase6_audit.py` |
+| 7 Export/import, snapshots | Done | `tests/test_phase7_export_import.py` |
+| 7 Multi-World scheduling, 8-10 | Not started | n/a |
+
+## Configuration
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SOVEREIGN_DATA` | `./sovereign-data` | Platform state: worlds, audit, keys, exports, snapshots |
+| `SOVEREIGN_BACKEND` | `docker` | `docker`, `podman` or `local` (development only) |
+| `SOVEREIGN_ALLOW_INSECURE_LOCAL` | unset | Must be `1` to use the `local` backend |
+| `SOVEREIGN_WORLD_IMAGE` | `sovereign-world:latest` | World container image |
+| `SOVEREIGN_OCI_RUNTIME` | unset | e.g. `runsc` (gVisor) for a stronger boundary |
+| `SOVEREIGN_GOVERNOR` | `rules` | `rules`, `process`, `groq`, `process-groq` or `none` |
+| `SOVEREIGN_GOVERNOR_MODEL` | `openai/gpt-oss-120b` | Groq primary model (must support strict structured outputs) |
+| `SOVEREIGN_GOVERNOR_FALLBACK_MODEL` | `openai/gpt-oss-20b` | Groq fallback model; empty = rule Governor |
+| `SOVEREIGN_HOST_CPU` / `_RAM_GB` / `SOVEREIGN_MAX_WORLDS` | detected / detected / `50` | Scheduler capacity |
+| `SOVEREIGN_MAX_SHARE` / `SOVEREIGN_OVERCOMMIT` | `0.5` / `2.0` | Per-agent fair share; quota overcommit factor |
+| `SOVEREIGN_EGRESS` | `proxy` | `proxy` starts a per-World egress gateway (HTTP(S)_PROXY injected into processes) |
+| `SOVEREIGN_SECCOMP_PROFILE` | `specs/policies/seccomp-world.json` | Docker seccomp profile (deny by default) |
+| `SOVEREIGN_APPARMOR` | unset | AppArmor profile name, e.g. `sovereign-world` (see `deploy/apparmor/`) |
+| `SOVEREIGN_TERMINATION` | `freeze` | On a serious violation, `freeze` keeps the World for forensics; `destroy` removes it |
+| `SOVEREIGN_LOCAL_REAL_INSTALL` | unset | `1` lets the local backend really run pip/npm installs |
+
+To use the Groq Governor, run `pip install groq`, set `GROQ_API_KEY`, then
+`SOVEREIGN_GOVERNOR=groq` (or `process-groq` to run it in a killable worker
+process). It requests strict JSON-schema verdicts (`response_format` with
+`strict: true`) at temperature 0, and treats truncation, refusals and invalid
+JSON as Governor errors that move down the fallback chain
+(primary model → fallback model → rules → policy only). The deterministic rule
+Governor always runs underneath it as a floor: the stricter verdict wins, and
+disagreements are denied and flagged. Live Groq calls are covered only by
+stubbed tests in this repository.
+
+Phase 7–9 additions: the World scheduler (`sovereign/scheduler.py`: admission,
+queue tickets, priority preemption with export, fair share, time-limit
+enforcement), the Governor evaluation harness (`sovereign/governor/evaluation.py`:
+labeled corpus, A/B, decision replay), the per-World egress gateway
+(`sovereign/netgateway.py`) and the Docker seccomp/AppArmor profiles. The
+seccomp and AppArmor profiles have not been run against Docker in this
+environment.
+
+## Known limitations
+
+See `THREAT-MODEL.md` §7. In short:
+
+- The local backend has no kernel isolation.
+- In-World processes have no network. `network.http_request` is the only egress path until the Phase 9 network gateway exists.
+- Keys are stored as local files, not in a KMS.
+- Preview URLs are reachable only from the operator host.
+- No gRPC transport.
+- Pipeline requests are serialized per World.
