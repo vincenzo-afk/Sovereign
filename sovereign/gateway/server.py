@@ -48,6 +48,71 @@ SECURITY_HEADERS = {
 }
 
 
+RISK_RANK = {"LOW": 0, "MEDIUM": 1, "HIGH": 2, "CRITICAL": 3}
+
+
+def activity(p, visible, *, since=None, world=None, limit=300, per_stream=3000) -> list[dict]:
+    """Everything agents and the Governor did, one record per request (plus lifecycle events),
+    joined from the audit pipeline stages: received -> policy -> Governor -> outcome. Newest first."""
+    items: dict = {}
+    streams = [world] if world else [w for w in p.audit.streams() if w != "platform"]
+    for wid in streams:
+        if not visible(wid):
+            continue
+        evs = list(p.audit.events(wid))[-per_stream:]
+        for e in evs:
+            if since and e["timestamp"] <= since:
+                continue
+            ci = e.get("contextual_information") or {}
+            rid = e.get("request_id")
+            if not rid:
+                items[e["event_id"]] = {"kind": "lifecycle", "id": e["event_id"], "at": e["timestamp"], "world_id": wid,
+                                        "agent_id": e["agent_id"], "event_type": e["event_type"], "capability": e.get("capability"),
+                                        "stage": ci.get("stage"), "risk": e["risk_level"], "policy_result": e["policy_result"],
+                                        "details": {k: v for k, v in ci.items() if k != "stage"}}
+                continue
+            it = items.setdefault(rid, {"kind": "request", "id": rid, "world_id": wid, "agent_id": e["agent_id"], "session_id": e["session_id"],
+                                        "capability": e.get("capability"), "at": e["timestamp"], "risk": "LOW", "stages": {},
+                                        "policy": None, "governor": None, "outcome": None, "params": None, "events": []})
+            it["events"].append(e["event_type"])
+            if RISK_RANK.get(e["risk_level"], 0) > RISK_RANK.get(it["risk"], 0):
+                it["risk"] = e["risk_level"]
+            stage = ci.get("stage")
+            if stage == "gateway_received":
+                it["at"] = e["timestamp"]
+                it["params"] = ci.get("params")
+                it["transport"] = ci.get("transport")
+            elif stage == "policy_evaluated":
+                it["policy"] = {"result": e["policy_result"], "rule": ci.get("rule"), "reason": ci.get("reason"),
+                                "reason_code": ci.get("reason_code"), "risk": e["risk_level"], "signals": e.get("behavioral_signals") or [],
+                                "at": e["timestamp"]}
+            elif stage == "governor_decided":
+                it["governor"] = {"source": ci.get("governor"), "decision": ci.get("decision"), "result": e.get("governor_result"),
+                                  "reason": ci.get("reason"), "signals": e.get("behavioral_signals") or [], "risk": e["risk_level"],
+                                  "latency_ms": ci.get("latency_ms"), "error": ci.get("error"), "error_class": ci.get("error_class"),
+                                  "plan": ci.get("plan"), "at": e["timestamp"]}
+            elif stage == "completed":
+                it["outcome"] = {"status": ci.get("status"), "decision": ci.get("decision"), "event_type": e["event_type"], "at": e["timestamp"],
+                                 "details": {k: v for k, v in ci.items() if k not in ("stage", "status", "decision")}}
+            elif stage:
+                it["stages"][stage] = {k: v for k, v in ci.items() if k != "stage"}
+    out = sorted(items.values(), key=lambda x: x["at"], reverse=True)[:limit]
+    for it in out:
+        if it["kind"] == "request" and it["params"] is not None:
+            it["params"] = _clip(it["params"])
+    return out
+
+
+def _clip(obj, n=600):
+    if isinstance(obj, str):
+        return obj if len(obj) <= n else obj[:n] + f"... [{len(obj) - n} more chars]"
+    if isinstance(obj, dict):
+        return {k: _clip(v, n) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_clip(v, n) for v in obj[:50]]
+    return obj
+
+
 def world_detail(p, w) -> dict:
     """What an operator sees of one World. Credential references are omitted."""
     caps = [{k: t.get(k) for k in ("capability_id", "capability_type", "state", "permissions", "created_at", "expires_at")}
@@ -345,6 +410,15 @@ def make_admin_handler(gw: Gateway):
                 if not tenant_ok(pr, wid):
                     return self._send(403, {"error": "forbidden for this tenant"})
                 return self._send(200, world_detail(p, w))
+            if u.path == "/admin/activity":
+                world = q.get("world")
+                if world and not tenant_ok(pr, world):
+                    return self._send(403, {"error": "forbidden for this tenant"})
+                try:
+                    limit = max(1, min(int(q.get("limit", 300)), 1000))
+                except ValueError:
+                    limit = 300
+                return self._send(200, activity(p, lambda w: tenant_ok(pr, w), since=q.get("since"), world=world, limit=limit))
             if u.path == "/admin/tenants":
                 return self._send(200, [t for t in p.tenants.list() if pr["tenant"] in ("*", t["tenant_id"])])
             if u.path == "/admin/keys":
