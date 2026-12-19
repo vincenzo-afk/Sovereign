@@ -37,11 +37,11 @@ class KeyStore:
     def _h(secret: str) -> str:
         return hashlib.sha256(secret.encode()).hexdigest()
 
-    def create(self, agent_id: str, ttl_days: float | None = None) -> str:
+    def create(self, agent_id: str, ttl_days: float | None = None, tenant_id: str = "default") -> str:
         key_id = secrets.token_hex(6)
         secret = secrets.token_urlsafe(32)
         with self._lock:
-            self._data["keys"][key_id] = {"agent_id": agent_id, "hash": self._h(secret), "created_at": now_iso(),
+            self._data["keys"][key_id] = {"agent_id": agent_id, "tenant_id": tenant_id, "hash": self._h(secret), "created_at": now_iso(),
                                           "expires": time.time() + ttl_days * 86400 if ttl_days else None, "revoked": False}
             self._save()
         return f"sk_sov_{key_id}_{secret}"
@@ -60,8 +60,15 @@ class KeyStore:
             return None
         return rec["agent_id"]
 
+    def tenant_of(self, agent_id: str) -> str:
+        """An agent belongs to one tenant: the tenant of its keys (``default`` for legacy keys)."""
+        for rec in self._data["keys"].values():
+            if rec["agent_id"] == agent_id:
+                return rec.get("tenant_id", "default")
+        return "default"
+
     def rotate(self, agent_id: str, grace_seconds: float = 3600) -> str:
-        new = self.create(agent_id)
+        new = self.create(agent_id, tenant_id=self.tenant_of(agent_id))
         new_id = new.split("_")[2]
         with self._lock:
             for kid, rec in self._data["keys"].items():
