@@ -104,4 +104,4 @@ test.
 - Preview URLs bind to the operator host. Public DNS/TLS is not implemented.
 - A deny-by-default seccomp profile (`specs/policies/seccomp-world.json`) and an AppArmor profile (`deploy/apparmor/sovereign-world`) ship, but neither has been run against Docker in the development environment.
 - The Groq Governor is tested only with a stub client; live model behaviour is unmeasured.
-- Independent expert review and red-teaming (Phase 9) have not happened yet.
+- An automated red-team suite (`tests/test_phase9_redteam.py`) covers all twelve actors, but independent expert review and human red-teaming have not happened yet.
